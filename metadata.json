@@ -1,0 +1,6 @@
+{
+  "name": "دفتر حسابي",
+  "description": "تطبيق دفتر حسابي من BM-SOFT لإدارة ديون المحلات ومصاريف المنزل والتقارير والنسخ الاحتياطي",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
