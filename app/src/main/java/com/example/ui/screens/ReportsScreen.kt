@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Receipt
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Storefront
@@ -83,15 +84,19 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.util.AppLanguage
+import com.example.data.util.DateFilterPreset
 import com.example.data.util.FormatUtils
 import com.example.data.util.LocalAppStrings
 import com.example.ui.HesabUiState
 import com.example.ui.ReportRow
 import com.example.ui.ReportType
 import com.example.ui.components.BmSoftBrandText
+import com.example.ui.components.CompactDateSearchBar
 import com.example.ui.components.DatePickerField
+import com.example.ui.components.DoubleEntryAuditCard
 import com.example.ui.components.DropdownSelector
 import com.example.ui.components.EmptyStateBox
+import com.example.ui.components.LedgerExportActionBar
 import com.example.ui.components.NoticeBanner
 import com.example.ui.components.NoticeTone
 import com.example.ui.components.SectionCard
@@ -105,6 +110,11 @@ import kotlin.math.abs
 @Composable
 fun ReportsScreen(
     uiState: HesabUiState,
+    searchExpanded: Boolean = false,
+    onDismissSearch: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onDatePresetChange: (DateFilterPreset, String) -> Unit = { _, _ -> },
+    onClearSearchAndDate: () -> Unit = {},
     onReportTypeChange: (ReportType) -> Unit,
     onFromChange: (String) -> Unit,
     onToChange: (String) -> Unit,
@@ -121,6 +131,7 @@ fun ReportsScreen(
     onOpenAnalytics: () -> Unit,
     onLoadMoreStatementRows: () -> Unit,
     onLoadMoreReportRows: () -> Unit = {},
+    onToggleDoubleEntryBalance: (Boolean) -> Unit = {},
     onViewReceipt: (String, String, String) -> Unit
 ) {
     val str = LocalAppStrings.current
@@ -139,7 +150,8 @@ fun ReportsScreen(
         }
     }
 
-    // All collapsible accordions start closed (false) by default and expand/collapse independently
+    // Top controls section + all accordions start closed (false) by default so only the statement/table and footer show clearly
+    var reportControlsExpanded by rememberSaveable { mutableStateOf(false) }
     var filtersExpanded by rememberSaveable { mutableStateOf(false) }
     var purchasesExpanded by rememberSaveable { mutableStateOf(false) }
     var paymentsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -214,50 +226,170 @@ fun ReportsScreen(
 
     val invalidRange = rep.from.isNotBlank() && rep.to.isNotBlank() && rep.from > rep.to
     val stmt = rep.statement
+    val q = uiState.screenSearchQuery.trim().lowercase()
+    val filteredStmt = remember(stmt, q, cur) {
+        if (stmt == null || q.isEmpty()) stmt
+        else {
+            val matchingRows = stmt.rows.filter { r ->
+                r.title.lowercase().contains(q) ||
+                    r.date.lowercase().contains(q) ||
+                    FormatUtils.money(r.debit, cur).lowercase().contains(q) ||
+                    FormatUtils.money(r.credit, cur).lowercase().contains(q) ||
+                    FormatUtils.money(r.balance, cur).lowercase().contains(q)
+            }
+            stmt.copy(rows = matchingRows, totalRowsCount = matchingRows.size)
+        }
+    }
+    val matchesReportRow: (ReportRow) -> Boolean = remember(q, cur) {
+        { r ->
+            r.label.lowercase().contains(q) ||
+                r.detail.lowercase().contains(q) ||
+                r.type.lowercase().contains(q) ||
+                r.date.lowercase().contains(q) ||
+                FormatUtils.money(r.amount, cur).lowercase().contains(q) ||
+                r.movements.any { m -> m.note.lowercase().contains(q) || m.date.lowercase().contains(q) || m.movementTypeLabel.lowercase().contains(q) }
+        }
+    }
+    val filteredPurchaseRows = remember(purchaseSectionRows, q, matchesReportRow) {
+        if (q.isEmpty()) purchaseSectionRows else purchaseSectionRows.filter(matchesReportRow)
+    }
+    val filteredPaymentRows = remember(paymentSectionRows, q, matchesReportRow) {
+        if (q.isEmpty()) paymentSectionRows else paymentSectionRows.filter(matchesReportRow)
+    }
+    val filteredExpenseRows = remember(expenseSectionRows, q, matchesReportRow) {
+        if (q.isEmpty()) expenseSectionRows else expenseSectionRows.filter(matchesReportRow)
+    }
+    val filteredPersonalDebtRows = remember(rep.rows, q, matchesReportRow) {
+        if (q.isEmpty()) rep.rows else rep.rows.filter(matchesReportRow)
+    }
+    val isPersonalDebtsSimple = uiState.reportType == ReportType.PERSONAL_DEBTS
+    val topSectionChevronRotation by animateFloatAsState(
+        targetValue = if (reportControlsExpanded) 180f else 0f,
+        animationSpec = spring(),
+        label = "report_top_section_chevron"
+    )
+    val collapsedHeaderTitle = when {
+        !showExtra && isPersonalDebtsSimple -> str.personalDebtsReportTableTitle
+        !showExtra && selectedShopBalance != null -> "${str.accountStatementTitle}: ${selectedShopBalance.shop.name}"
+        !showExtra -> str.accountStatementTitle
+        else -> str.reportTitle(rep.reportType)
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(hc.bg),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (!showExtra) {
-            // Simple Mode: Shop Statement OR Personal Debts Report
-            val isPersonalDebtsSimple = uiState.reportType == ReportType.PERSONAL_DEBTS
-            item(key = "statement_only_mode_switch") {
-                val simpleModes = listOf(
-                    ReportType.ALL to str.accountStatementTitle,
-                    ReportType.PERSONAL_DEBTS to str.reportPersonalDebts
+        item(key = "reports_search_bar") {
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically(animationSpec = spring()) + fadeIn(),
+                exit = shrinkVertically(animationSpec = spring()) + fadeOut()
+            ) {
+                CompactDateSearchBar(
+                    query = uiState.screenSearchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    datePreset = uiState.dateFilterPreset,
+                    specificDateIso = uiState.specificDateIso,
+                    onPresetChange = onDatePresetChange,
+                    onClearAll = onClearSearchAndDate,
+                    placeholder = str.searchScreenHint,
+                    testTagPrefix = "reports",
+                    onDismissSearch = onDismissSearch
                 )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    simpleModes.forEachIndexed { idx, (type, label) ->
-                        SegmentedButton(
-                            selected = if (type == ReportType.PERSONAL_DEBTS) isPersonalDebtsSimple else !isPersonalDebtsSimple,
-                            onClick = { onReportTypeChange(type) },
-                            shape = SegmentedButtonDefaults.itemShape(idx, simpleModes.size),
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = hc.gold,
-                                activeContentColor = hc.onGold,
-                                inactiveContainerColor = hc.surfaceElevated,
-                                inactiveContentColor = hc.textSecondary
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 46.dp)
-                                .testTag("simple_report_mode_${type.fileSlug}")
+            }
+        }
+
+        item(key = "reports_collapsible_top_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { reportControlsExpanded = !reportControlsExpanded }
+                        .heightIn(min = 46.dp)
+                        .testTag("toggle_report_top_section_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = hc.card,
+                    border = BorderStroke(1.dp, if (reportControlsExpanded) hc.gold else hc.cardBorder)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = hc.gold,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 16.sp
+                                text = collapsedHeaderTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = hc.textPrimary,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = collapsedHeaderTitle,
+                            tint = hc.gold,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .rotate(topSectionChevronRotation)
+                        )
                     }
                 }
-            }
 
-            item(key = "statement_only_header") {
+                AnimatedVisibility(
+                    visible = reportControlsExpanded,
+                    enter = expandVertically(animationSpec = spring()) + fadeIn(),
+                    exit = shrinkVertically(animationSpec = spring()) + fadeOut()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (!showExtra) {
+                            // Simple Mode: Shop Statement OR Personal Debts Report
+                            val simpleModes = listOf(
+                                ReportType.ALL to str.accountStatementTitle,
+                                ReportType.PERSONAL_DEBTS to str.reportPersonalDebts
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                simpleModes.forEachIndexed { idx, (type, label) ->
+                                    SegmentedButton(
+                                        selected = if (type == ReportType.PERSONAL_DEBTS) isPersonalDebtsSimple else !isPersonalDebtsSimple,
+                                        onClick = { onReportTypeChange(type) },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, simpleModes.size),
+                                        colors = SegmentedButtonDefaults.colors(
+                                            activeContainerColor = hc.gold,
+                                            activeContentColor = hc.onGold,
+                                            inactiveContainerColor = hc.surfaceElevated,
+                                            inactiveContentColor = hc.textSecondary
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 46.dp)
+                                            .testTag("simple_report_mode_${type.fileSlug}")
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            textAlign = TextAlign.Center,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                                }
+                            }
                 SectionCard(
                     title = if (isPersonalDebtsSimple) str.personalDebtsReportTableTitle else str.accountStatementTitle,
                     modifier = Modifier.testTag("statement_only_header_card"),
@@ -516,6 +648,20 @@ fun ReportsScreen(
                                 }
                             }
 
+                            if (!uiState.settings.showDoubleEntryBalance) {
+                                OutlinedButton(
+                                    onClick = { onToggleDoubleEntryBalance(true) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp)
+                                        .testTag("restore_trial_balance_button")
+                                ) {
+                                    Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(str.showTrialBalanceBtn, fontWeight = FontWeight.Medium)
+                                }
+                            }
+
                             if ((stmt != null || isPersonalDebtsSimple) && !invalidRange) {
                                 Button(
                                     onClick = onPreviewReportPdf,
@@ -590,73 +736,69 @@ fun ReportsScreen(
                         }
                     }
                 }
-            }
         } else {
             // 1. Top Header Bar & Report Type Tabs (Full Report Mode)
-            item(key = "reports_top_header_tabs") {
-                SectionCard(
-                    title = str.reportTitle(rep.reportType),
-                    trailing = {
-                        Button(
-                            onClick = onOpenAnalytics,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = hc.gold,
-                                contentColor = hc.onGold
+            SectionCard(
+                title = str.reportTitle(rep.reportType),
+                trailing = {
+                    Button(
+                        onClick = onOpenAnalytics,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = hc.gold,
+                            contentColor = hc.onGold
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .testTag("reports_open_analytics_button")
+                    ) {
+                        Icon(Icons.Rounded.Insights, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(str.navAnalyticsShort, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            ) {
+                val types = listOf(
+                    ReportType.ALL to str.reportAll,
+                    ReportType.PURCHASES to str.reportPurchases,
+                    ReportType.PAYMENTS to str.reportPayments,
+                    ReportType.EXPENSES to str.reportExpenses,
+                    ReportType.PERSONAL_DEBTS to str.reportPersonalDebts
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    types.forEach { (type, label) ->
+                        val selected = uiState.reportType == type
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onReportTypeChange(type) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = hc.gold,
+                                selectedLabelColor = hc.onGold,
+                                containerColor = hc.surfaceElevated,
+                                labelColor = hc.textSecondary
                             ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
-                                .testTag("reports_open_analytics_button")
-                        ) {
-                            Icon(Icons.Rounded.Insights, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(str.navAnalyticsShort, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                ) {
-                    val types = listOf(
-                        ReportType.ALL to str.reportAll,
-                        ReportType.PURCHASES to str.reportPurchases,
-                        ReportType.PAYMENTS to str.reportPayments,
-                        ReportType.EXPENSES to str.reportExpenses,
-                        ReportType.PERSONAL_DEBTS to str.reportPersonalDebts
-                    )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        types.forEach { (type, label) ->
-                            val selected = uiState.reportType == type
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onReportTypeChange(type) },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = hc.gold,
-                                    selectedLabelColor = hc.onGold,
-                                    containerColor = hc.surfaceElevated,
-                                    labelColor = hc.textSecondary
-                                ),
-                                modifier = Modifier
-                                    .heightIn(min = 44.dp)
-                                    .testTag("report_type_${type.fileSlug}")
-                            )
-                        }
+                                .testTag("report_type_${type.fileSlug}")
+                        )
                     }
                 }
             }
         }
 
-        // 2. First Collapsible Accordion: "خيارات التصفية والتصدير" (Closed by default, extra mode only)
+        // 2. Collapsible Accordion: Filter & Export Options (Extra mode only)
         if (showExtra) {
-            item(key = "reports_filter_export_accordion") {
             val filterChevronRotation by animateFloatAsState(
                 targetValue = if (filtersExpanded) 180f else 0f,
                 animationSpec = spring(),
@@ -954,6 +1096,21 @@ fun ReportsScreen(
             }
         }
         }
+        }
+        }
+        }
+
+        if ((stmt != null || isPersonalDebtsSimple || showExtra) && !invalidRange) {
+            item(key = "reports_quick_export_bar") {
+                LedgerExportActionBar(
+                    onPreviewPdf = onPreviewReportPdf,
+                    onPrint = onPrintReport,
+                    onSharePdf = onShareReportPdf,
+                    onShareText = onShareStatementText,
+                    testTagPrefix = "reports_quick"
+                )
+            }
+        }
 
         if (invalidRange) {
             item(key = "invalid_date_banner") {
@@ -985,7 +1142,7 @@ fun ReportsScreen(
         }
 
         // Shop Account Statement (expanded directly in simple mode; collapsible accordion in extra mode)
-        if (stmt != null) {
+        if (filteredStmt != null && stmt != null) {
             item(key = "unified_statement_accordion") {
                 val closingBal = stmt.rows.lastOrNull()?.balance ?: stmt.openingForPeriod
                 val closingColor = when {
@@ -1000,7 +1157,7 @@ fun ReportsScreen(
                         modifier = Modifier.testTag("statement_direct_card")
                     ) {
                         StatementContentBody(
-                            stmt = stmt,
+                            stmt = filteredStmt,
                             fromIso = rep.from,
                             currency = cur,
                             showInlineExportRow = false,
@@ -1013,16 +1170,16 @@ fun ReportsScreen(
                 } else {
                     ReportAccordionCard(
                         title = "${str.statementBtn}: ${stmt.shopBalance.shop.name}",
-                        summaryValue = "${stmt.totalRowsCount}",
+                        summaryValue = "${filteredStmt.totalRowsCount}",
                         summaryValueColor = hc.gold,
-                        countBadge = "${stmt.totalRowsCount}",
+                        countBadge = "${filteredStmt.totalRowsCount}",
                         accentColor = closingColor,
                         expanded = statementExpanded,
                         onToggle = { statementExpanded = !statementExpanded },
                         testTag = "statement_accordion_card"
                     ) {
                         StatementContentBody(
-                            stmt = stmt,
+                            stmt = filteredStmt,
                             fromIso = rep.from,
                             currency = cur,
                             showInlineExportRow = true,
@@ -1070,8 +1227,8 @@ fun ReportsScreen(
 
                         SpecializedRowsAccordionTable(
                             reportType = ReportType.PURCHASES,
-                            rows = purchaseSectionRows,
-                            totalCount = rep.purchaseCount,
+                            rows = filteredPurchaseRows,
+                            totalCount = if (q.isEmpty()) rep.purchaseCount else filteredPurchaseRows.size,
                             currency = cur,
                             onLoadMore = onLoadMoreReportRows,
                             onViewReceipt = onViewReceipt
@@ -1087,7 +1244,7 @@ fun ReportsScreen(
                     title = str.periodPaymentsLabel,
                     summaryValue = FormatUtils.money(rep.totalPayments, cur),
                     summaryValueColor = if (rep.totalPayments > 0.009) hc.green else hc.neutral,
-                    countBadge = "${rep.paymentCount}",
+                    countBadge = "${filteredPaymentRows.size}",
                     accentColor = hc.green,
                     expanded = paymentsExpanded,
                     onToggle = { paymentsExpanded = !paymentsExpanded },
@@ -1095,8 +1252,8 @@ fun ReportsScreen(
                 ) {
                     SpecializedRowsAccordionTable(
                         reportType = ReportType.PAYMENTS,
-                        rows = paymentSectionRows,
-                        totalCount = rep.paymentCount,
+                        rows = filteredPaymentRows,
+                        totalCount = if (q.isEmpty()) rep.paymentCount else filteredPaymentRows.size,
                         currency = cur,
                         onLoadMore = onLoadMoreReportRows,
                         onViewReceipt = onViewReceipt
@@ -1111,7 +1268,7 @@ fun ReportsScreen(
                     title = str.periodExpensesLabel,
                     summaryValue = FormatUtils.money(rep.totalExpenses, cur),
                     summaryValueColor = if (rep.totalExpenses > 0.009) hc.red else hc.neutral,
-                    countBadge = "${rep.expenseCount}",
+                    countBadge = "${filteredExpenseRows.size}",
                     accentColor = hc.red,
                     expanded = expensesExpanded,
                     onToggle = { expensesExpanded = !expensesExpanded },
@@ -1119,8 +1276,8 @@ fun ReportsScreen(
                 ) {
                     SpecializedRowsAccordionTable(
                         reportType = ReportType.EXPENSES,
-                        rows = expenseSectionRows,
-                        totalCount = rep.expenseCount,
+                        rows = filteredExpenseRows,
+                        totalCount = if (q.isEmpty()) rep.expenseCount else filteredExpenseRows.size,
                         currency = cur,
                         onLoadMore = onLoadMoreReportRows,
                         onViewReceipt = onViewReceipt
@@ -1201,13 +1358,27 @@ fun ReportsScreen(
                 ) {
                     SpecializedRowsAccordionTable(
                         reportType = ReportType.PERSONAL_DEBTS,
-                        rows = rep.rows,
-                        totalCount = rep.totalRowsCount,
+                        rows = filteredPersonalDebtRows,
+                        totalCount = if (q.isEmpty()) rep.totalRowsCount else filteredPersonalDebtRows.size,
                         currency = cur,
                         onLoadMore = onLoadMoreReportRows,
                         onViewReceipt = onViewReceipt
                     )
                 }
+            }
+        }
+
+        if (uiState.settings.showDoubleEntryBalance) {
+            item(key = "reports_double_entry_audit") {
+                DoubleEntryAuditCard(
+                    totalDebit = uiState.trialBalance.totalDebit,
+                    totalCredit = uiState.trialBalance.totalCredit,
+                    entryCount = uiState.trialBalance.entryCount,
+                    isBalanced = uiState.trialBalance.isBalanced,
+                    currency = cur,
+                    onPreviewReport = onPreviewReportPdf,
+                    onHideClick = { onToggleDoubleEntryBalance(false) }
+                )
             }
         }
 

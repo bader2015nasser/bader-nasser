@@ -303,9 +303,17 @@ class BackupEngine(
                 jw.name("lastAutoBackupDate").value(settings.lastAutoBackupDate)
                 jw.name("backupEmail").value(settings.backupEmail)
                 jw.name("autoDailyBackupEnabled").value(settings.autoDailyBackupEnabled)
+                jw.name("googleDriveBackupEnabled").value(settings.googleDriveBackupEnabled)
+                jw.name("googleDriveDeleteOldEnabled").value(settings.googleDriveDeleteOldEnabled)
+                jw.name("googleDriveEmail").value(settings.googleDriveEmail)
+                jw.name("lastDriveBackupAt").value(settings.lastDriveBackupAt)
+                jw.name("lastDriveBackupDate").value(settings.lastDriveBackupDate)
                 jw.name("themeMode").value(settings.themeMode)
+                jw.name("colorTheme").value(settings.colorTheme)
+                jw.name("pdfColorTheme").value(settings.pdfColorTheme)
                 jw.name("languageCode").value(settings.languageCode)
                 jw.name("showExtraReportDetails").value(settings.showExtraReportDetails)
+                jw.name("showDoubleEntryBalance").value(settings.showDoubleEntryBalance)
                 jw.name("startupDhikrEnabled").value(settings.startupDhikrEnabled)
                 jw.name("startupDhikrLine1").value(settings.startupDhikrLine1)
                 jw.name("startupDhikrLine2").value(settings.startupDhikrLine2)
@@ -501,9 +509,17 @@ class BackupEngine(
             put("lastAutoBackupDate", settings.lastAutoBackupDate)
             put("backupEmail", settings.backupEmail)
             put("autoDailyBackupEnabled", settings.autoDailyBackupEnabled)
+            put("googleDriveBackupEnabled", settings.googleDriveBackupEnabled)
+            put("googleDriveDeleteOldEnabled", settings.googleDriveDeleteOldEnabled)
+            put("googleDriveEmail", settings.googleDriveEmail)
+            put("lastDriveBackupAt", settings.lastDriveBackupAt)
+            put("lastDriveBackupDate", settings.lastDriveBackupDate)
             put("themeMode", settings.themeMode)
+            put("colorTheme", settings.colorTheme)
+            put("pdfColorTheme", settings.pdfColorTheme)
             put("languageCode", settings.languageCode)
             put("showExtraReportDetails", settings.showExtraReportDetails)
+            put("showDoubleEntryBalance", settings.showDoubleEntryBalance)
             put("startupDhikrEnabled", settings.startupDhikrEnabled)
             put("startupDhikrLine1", settings.startupDhikrLine1)
             put("startupDhikrLine2", settings.startupDhikrLine2)
@@ -1115,9 +1131,17 @@ class BackupEngine(
         var lastAutoBackupDate = ""
         var backupEmail = ""
         var autoDailyBackupEnabled = true
+        var googleDriveBackupEnabled = false
+        var googleDriveDeleteOldEnabled = true
+        var googleDriveEmail = ""
+        var lastDriveBackupAt = ""
+        var lastDriveBackupDate = ""
         var themeMode = "SYSTEM"
+        var colorTheme = "ROYAL_NAVY"
+        var pdfColorTheme = "MATCH_APP"
         var languageCode = "ar"
         var showExtraReportDetails = false
+        var showDoubleEntryBalance = true
         var startupDhikrEnabled = true
         var startupDhikrLine1 = AppSettings.DEFAULT_DHIKR_LINE1
         var startupDhikrLine2 = AppSettings.DEFAULT_DHIKR_LINE2
@@ -1139,9 +1163,17 @@ class BackupEngine(
                 "backupEmail" -> backupEmail = jr.nextSafeString()
                 "autoDailyBackupEnabled", "autoWeeklyBackupEnabled" ->
                     autoDailyBackupEnabled = jr.nextSafeBoolean(true)
+                "googleDriveBackupEnabled" -> googleDriveBackupEnabled = jr.nextSafeBoolean(false)
+                "googleDriveDeleteOldEnabled" -> googleDriveDeleteOldEnabled = jr.nextSafeBoolean(true)
+                "googleDriveEmail" -> googleDriveEmail = jr.nextSafeString()
+                "lastDriveBackupAt" -> lastDriveBackupAt = jr.nextSafeString()
+                "lastDriveBackupDate" -> lastDriveBackupDate = jr.nextSafeString()
                 "themeMode" -> themeMode = jr.nextSafeString().ifEmpty { "SYSTEM" }
+                "colorTheme" -> colorTheme = jr.nextSafeString().ifEmpty { "ROYAL_NAVY" }
+                "pdfColorTheme" -> pdfColorTheme = jr.nextSafeString().ifEmpty { "MATCH_APP" }
                 "languageCode" -> languageCode = jr.nextSafeString().ifEmpty { "ar" }
                 "showExtraReportDetails" -> showExtraReportDetails = jr.nextSafeBoolean(false)
+                "showDoubleEntryBalance" -> showDoubleEntryBalance = jr.nextSafeBoolean(true)
                 "startupDhikrEnabled" -> startupDhikrEnabled = jr.nextSafeBoolean(true)
                 "startupDhikrLine1" -> startupDhikrLine1 = jr.nextSafeString().ifEmpty { AppSettings.DEFAULT_DHIKR_LINE1 }
                 "startupDhikrLine2" -> startupDhikrLine2 = jr.nextSafeString().ifEmpty { AppSettings.DEFAULT_DHIKR_LINE2 }
@@ -1161,6 +1193,8 @@ class BackupEngine(
 
         val rawTheme = themeMode.uppercase()
         val safeTheme = if (rawTheme in setOf("SYSTEM", "LIGHT", "DARK")) rawTheme else "SYSTEM"
+        val safeColorTheme = com.example.ui.theme.AppThemePalette.fromKey(colorTheme).name
+        val safePdfColorTheme = com.example.ui.theme.PdfColorTheme.fromKey(pdfColorTheme).name
         val rawLang = languageCode.lowercase()
         val safeLang = if (rawLang in setOf("ar", "en", "fr")) rawLang else "ar"
 
@@ -1176,9 +1210,17 @@ class BackupEngine(
             customShopCategories = customShopCats.distinct(),
             customExpenseCategories = customExpCats.distinct(),
             themeMode = safeTheme,
+            colorTheme = safeColorTheme,
+            pdfColorTheme = safePdfColorTheme,
             autoDailyBackupEnabled = autoDailyBackupEnabled,
+            googleDriveBackupEnabled = googleDriveBackupEnabled,
+            googleDriveDeleteOldEnabled = googleDriveDeleteOldEnabled,
+            googleDriveEmail = SecurityUtils.sanitizeText(googleDriveEmail, 120),
+            lastDriveBackupAt = SecurityUtils.sanitizeText(lastDriveBackupAt, 40),
+            lastDriveBackupDate = SecurityUtils.sanitizeText(lastDriveBackupDate, 20),
             languageCode = safeLang,
             showExtraReportDetails = showExtraReportDetails,
+            showDoubleEntryBalance = showDoubleEntryBalance,
             hiddenSections = hiddenSectionsList.toSet(),
             bottomNavSections = AppSettings.sanitizeBottomNavSections(bottomNavSectionsList),
             startupDhikrEnabled = startupDhikrEnabled,

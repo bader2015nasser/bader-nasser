@@ -374,6 +374,27 @@ interface AppStrings {
     val dueNotificationsDesc: String
     val autoBackupTitle: String
     val autoBackupDesc: String
+    val googleDriveTitle: String
+    val googleDriveDesc: String
+    val connectGoogleDriveBtn: String
+    val switchGoogleAccountBtn: String
+    val disconnectGoogleDriveBtn: String
+    val driveConnectedAsLabel: String
+    val driveNotConnectedLabel: String
+    val driveAutoDailyTitle: String
+    val driveAutoDailyDesc: String
+    val driveDeleteOldTitle: String
+    val driveDeleteOldDesc: String
+    val driveBackupNowBtn: String
+    val driveRefreshListBtn: String
+    val driveBackupsListTitle: String
+    val driveBackupsEmpty: String
+    val lastDriveBackupLabel: String
+    val driveDeleteConfirmMsg: String
+    val driveSyncingMsg: String
+    val driveUploadSuccessMsg: String
+    val driveAuthFailedMsg: String
+    val driveManageInBackupHint: String
     val reportDisplaySettingsTitle: String
     val showExtraReportDetailsTitle: String
     val showExtraReportDetailsDesc: String
@@ -535,6 +556,84 @@ interface AppStrings {
     val thisShopOnlyFilter: String
     val payBtnLabel: String
     val searchBtnLabel: String
+    val searchScreenHint: String
+    val noSearchResults: String
+    // Unified Date Filter, Statement Ledger Headers & Home Hub Tiles
+    val filterToday: String
+    val filterWeek: String
+    val filterMonth: String
+    val filterYear: String
+    val filterSpecificDate: String
+    val colDateLabel: String
+    val colStatementLabel: String
+    val colMovementLabel: String
+    val colBalanceLabel: String
+    val totalRecordsCountLabel: String
+    val actionsMenuDesc: String
+    val tileNewPurchase: String
+    val tileNewPayment: String
+    val tileNewExpense: String
+    val tileNewDebt: String
+    val tileReports: String
+    val tileShops: String
+    val tileOperations: String
+    val tileCreditPurchases: String
+    val tilePaymentsLog: String
+    val tileExpensesLog: String
+    val tileDebts: String
+    val tileDebtForYou: String
+    val tileDebtOnYou: String
+    val tileShopping: String
+    val tileAnalytics: String
+    val tileBackup: String
+    val tileSettings: String
+    val tileAbout: String
+    val homeIconsVisibilityTitle: String
+    val homeIconsVisibilityDesc: String
+    val showAllHomeIconsBtn: String
+    val settingsPinnedNote: String
+    // Home Groups & Accounting Constitution (Double-Entry, Validation, Universal Export)
+    val groupQuickActions: String
+    val groupShopsLedgers: String
+    val groupPersonalDebts: String
+    val groupReportsTools: String
+    val invalidDateRequired: String
+    val negativeAmountRejected: String
+    val doubleEntryTitle: String
+    val debitColLabel: String
+    val creditColLabel: String
+    val balancedStatusLabel: String
+    val trialBalanceCountLabel: String
+    val overpaymentCreditLabel: String
+    // Custom Date Range Search & Modern Color Themes
+    val filterDateRange: String
+    val selectDateRangeTitle: String
+    val rangeFromLabel: String
+    val rangeToLabel: String
+    val clearRangeBtn: String
+    val colorThemeTitle: String
+    val colorThemeDesc: String
+    val themePaletteRoyalNavy: String
+    val themePaletteEmerald: String
+    val themePaletteSapphire: String
+    val themePaletteAmethyst: String
+    val themePaletteCopper: String
+    val themePaletteTeal: String
+    // PDF Report Color Themes
+    val pdfColorThemeTitle: String
+    val pdfColorThemeDesc: String
+    val pdfThemeMatchApp: String
+    val pdfThemeClassicNavy: String
+    val pdfThemeEmerald: String
+    val pdfThemeSapphire: String
+    val pdfThemePurple: String
+    val pdfThemeCopper: String
+    val pdfThemeCharcoal: String
+    // Double-Entry Trial Balance visibility in Reports
+    val showDoubleEntryTitle: String
+    val showDoubleEntryDesc: String
+    val hideTrialBalanceBtn: String
+    val showTrialBalanceBtn: String
 
     fun pdfPageLabel(page: Int, total: Int): String = when (lang) {
         AppLanguage.AR -> "صفحة $page من $total"
@@ -1012,6 +1111,27 @@ object ArabicStrings : AppStrings {
     override val dueNotificationsDesc = "فحص يومي في الخلفية وإشعار عند اقتراب أو حلول موعد سداد أي محل"
     override val autoBackupTitle = "نسخ احتياطي تلقائي نهاية كل يوم"
     override val autoBackupDesc = "يحفظ نسخة محدثة تلقائياً الساعة 11:30 مساءً على الجهاز ويحذف النسخ الأقدم للإبقاء على النسخة المعدلة فقط"
+    override val googleDriveTitle = "النسخ الاحتياطي في Google Drive"
+    override val googleDriveDesc = "ارفع نسخك تلقائياً كل يوم إلى حساب Google Drive الخاص ببريدك، واحذف النسخ القديمة أو استعد أي نسخة مباشرة."
+    override val connectGoogleDriveBtn = "ربط حساب Google Drive"
+    override val switchGoogleAccountBtn = "تغيير الحساب"
+    override val disconnectGoogleDriveBtn = "فصل الحساب"
+    override val driveConnectedAsLabel = "الحساب المرتبط"
+    override val driveNotConnectedLabel = "غير مرتبط بأي حساب Google بعد"
+    override val driveAutoDailyTitle = "رفع تلقائي يومي إلى Google Drive"
+    override val driveAutoDailyDesc = "يرفع نسخة محدثة تلقائياً كل يوم إلى حسابك في Google Drive إذا كانت لديك بيانات"
+    override val driveDeleteOldTitle = "حذف النسخ القديمة في Google Drive"
+    override val driveDeleteOldDesc = "يحذف النسخ الأقدم في مجلد التطبيق داخل Google Drive تلقائياً بعد نجاح رفع النسخة الجديدة"
+    override val driveBackupNowBtn = "رفع نسخة إلى Google Drive الآن"
+    override val driveRefreshListBtn = "تحديث"
+    override val driveBackupsListTitle = "النسخ المحفوظة في Google Drive"
+    override val driveBackupsEmpty = "لا توجد نسخ احتياطية محفوظة في Google Drive بعد."
+    override val lastDriveBackupLabel = "آخر رفع إلى Drive"
+    override val driveDeleteConfirmMsg = "سيتم حذف هذه النسخة من حسابك في Google Drive نهائياً."
+    override val driveSyncingMsg = "جاري مزامنة Google Drive..."
+    override val driveUploadSuccessMsg = "تم رفع النسخة إلى Google Drive بنجاح."
+    override val driveAuthFailedMsg = "تعذر إكمال ربط حساب Google Drive على هذا الجهاز."
+    override val driveManageInBackupHint = "اربط حسابك من شاشة «النسخ الاحتياطي» لتفعيل الرفع اليومي إلى Drive."
     override val reportDisplaySettingsTitle = "عرض قسم التقارير"
     override val showExtraReportDetailsTitle = "إظهار تفاصيل التقارير الإضافية"
     override val showExtraReportDetailsDesc = "إظهار تبويبات التقارير وأقسام المشتريات والتسديدات والمصاريف وصافي الحركة (الافتراضي يعرض كشف الحساب فقط لتسهيل القراءة)"
@@ -1168,6 +1288,79 @@ object ArabicStrings : AppStrings {
     override val thisShopOnlyFilter = "هذا المحل"
     override val payBtnLabel = "تسديد"
     override val searchBtnLabel = "بحث"
+    override val searchScreenHint = "ابحث في هذه الشاشة..."
+    override val noSearchResults = "لا توجد نتائج مطابقة للبحث."
+    override val filterToday = "اليوم"
+    override val filterWeek = "الأسبوع"
+    override val filterMonth = "الشهر"
+    override val filterYear = "السنة"
+    override val filterSpecificDate = "تاريخ معين"
+    override val colDateLabel = "التاريخ"
+    override val colStatementLabel = "البيان"
+    override val colMovementLabel = "الحركة"
+    override val colBalanceLabel = "الرصيد"
+    override val totalRecordsCountLabel = "السجلات"
+    override val actionsMenuDesc = "خيارات السجل"
+    override val tileNewPurchase = "فاتورة شراء"
+    override val tileNewPayment = "تسديد"
+    override val tileNewExpense = "مصروف"
+    override val tileNewDebt = "دين"
+    override val tileReports = "التقارير"
+    override val tileShops = "المحلات"
+    override val tileOperations = "سجل العمليات"
+    override val tileCreditPurchases = "المشتريات الآجلة"
+    override val tilePaymentsLog = "سجل التسديدات"
+    override val tileExpensesLog = "المصاريف النقدية"
+    override val tileDebts = "الديون"
+    override val tileDebtForYou = "دين لك"
+    override val tileDebtOnYou = "دين عليك"
+    override val tileShopping = "المقاضي"
+    override val tileAnalytics = "التحليلات"
+    override val tileBackup = "النسخ الاحتياطي"
+    override val tileSettings = "الإعدادات"
+    override val tileAbout = "الدليل"
+    override val homeIconsVisibilityTitle = "أيقونات الشاشة الرئيسية"
+    override val homeIconsVisibilityDesc = "أظهر أو أخفِ أي أيقونة من الشاشة الرئيسية، مع بقاء الإعدادات ظاهرة."
+    override val showAllHomeIconsBtn = "إظهار جميع الأيقونات"
+    override val settingsPinnedNote = "أيقونة الإعدادات تبقى ظاهرة دائماً لكي لا تفقد الوصول."
+    override val groupQuickActions = "العمليات السريعة"
+    override val groupShopsLedgers = "المحلات والسجلات"
+    override val groupPersonalDebts = "الديون الشخصية (لي وعليّ)"
+    override val groupReportsTools = "التقارير والأدوات"
+    override val invalidDateRequired = "يجب اختيار تاريخ صحيح؛ لا يُسمح بترك التاريخ فارغاً."
+    override val negativeAmountRejected = "لا يُسمح بإدخال مبالغ سالبة أو غير صالحة."
+    override val doubleEntryTitle = "ميزان القيد المزدوج"
+    override val debitColLabel = "مدين"
+    override val creditColLabel = "دائن"
+    override val balancedStatusLabel = "القيد متوازن 100%"
+    override val trialBalanceCountLabel = "عدد القيود المتوازنة"
+    override val overpaymentCreditLabel = "رصيد دائن / فائض سداد"
+    override val filterDateRange = "فترة من - إلى"
+    override val selectDateRangeTitle = "تحديد فترة البحث"
+    override val rangeFromLabel = "من تاريخ"
+    override val rangeToLabel = "إلى تاريخ"
+    override val clearRangeBtn = "مسح الفترة"
+    override val colorThemeTitle = "ألوان وثيمات عصرية"
+    override val colorThemeDesc = "اختر الطابع اللوني المفضل للتطبيق (يعمل مع الفاتح والداكن)"
+    override val themePaletteRoyalNavy = "كحلي ملكي وذهبي"
+    override val themePaletteEmerald = "زمردي عصري"
+    override val themePaletteSapphire = "ياقوتي أزرق"
+    override val themePaletteAmethyst = "بنفسجي جمشت"
+    override val themePaletteCopper = "نحاسي دافئ"
+    override val themePaletteTeal = "فيروزي أنيق"
+    override val pdfColorThemeTitle = "ألوان وتصميم تقارير PDF"
+    override val pdfColorThemeDesc = "اختر نظام الألوان المستخدم عند تصدير أو طباعة تقارير وكشوفات PDF"
+    override val pdfThemeMatchApp = "مطابق لثيم التطبيق"
+    override val pdfThemeClassicNavy = "كحلي وذهبي رسمي"
+    override val pdfThemeEmerald = "زمردي مالي"
+    override val pdfThemeSapphire = "أزرق ملكي"
+    override val pdfThemePurple = "بنفسجي فاخر"
+    override val pdfThemeCopper = "نحاسي دافئ"
+    override val pdfThemeCharcoal = "رمادي فحمي أنيق"
+    override val showDoubleEntryTitle = "عرض ميزان القيد المزدوج"
+    override val showDoubleEntryDesc = "إظهار أو إخفاء بطاقة توازن المدين والدائن داخل التقارير"
+    override val hideTrialBalanceBtn = "إخفاء الميزان"
+    override val showTrialBalanceBtn = "عرض ميزان القيد المزدوج"
 }
 
 object EnglishStrings : AppStrings {
@@ -1515,6 +1708,27 @@ object EnglishStrings : AppStrings {
     override val dueNotificationsDesc = "Daily background check and notification when a shop due date approaches"
     override val autoBackupTitle = "Daily End-of-Day Auto Backup"
     override val autoBackupDesc = "Automatically saves an updated backup at 11:30 PM daily and deletes older device copies, keeping only the latest"
+    override val googleDriveTitle = "Google Drive Cloud Backup"
+    override val googleDriveDesc = "Automatically upload daily backups to your own Google Drive, delete older Drive copies, or restore directly from Drive."
+    override val connectGoogleDriveBtn = "Connect Google Drive"
+    override val switchGoogleAccountBtn = "Switch Account"
+    override val disconnectGoogleDriveBtn = "Disconnect"
+    override val driveConnectedAsLabel = "Connected Account"
+    override val driveNotConnectedLabel = "No Google account connected yet"
+    override val driveAutoDailyTitle = "Daily Auto-Upload to Google Drive"
+    override val driveAutoDailyDesc = "Automatically uploads an updated backup every day to your own Google Drive account"
+    override val driveDeleteOldTitle = "Delete Older Backups in Google Drive"
+    override val driveDeleteOldDesc = "Automatically deletes older app backups in your Google Drive after a new backup succeeds"
+    override val driveBackupNowBtn = "Back Up to Google Drive Now"
+    override val driveRefreshListBtn = "Refresh"
+    override val driveBackupsListTitle = "Backups in Your Google Drive"
+    override val driveBackupsEmpty = "No backups found in your Google Drive yet."
+    override val lastDriveBackupLabel = "Last Drive Upload"
+    override val driveDeleteConfirmMsg = "This backup will be permanently deleted from your Google Drive."
+    override val driveSyncingMsg = "Syncing with Google Drive..."
+    override val driveUploadSuccessMsg = "Backup uploaded to Google Drive successfully."
+    override val driveAuthFailedMsg = "Could not authorize Google Drive on this device."
+    override val driveManageInBackupHint = "Connect your Google account in Backup to enable daily cloud uploads."
     override val reportDisplaySettingsTitle = "Reports Display"
     override val showExtraReportDetailsTitle = "Show Extra Report Details"
     override val showExtraReportDetailsDesc = "Show report type tabs, purchases, payments, expenses, and net movement breakdowns (default shows Account Statement only)"
@@ -1671,6 +1885,79 @@ object EnglishStrings : AppStrings {
     override val thisShopOnlyFilter = "This Shop"
     override val payBtnLabel = "Pay"
     override val searchBtnLabel = "Search"
+    override val searchScreenHint = "Search this screen..."
+    override val noSearchResults = "No matching results found."
+    override val filterToday = "Today"
+    override val filterWeek = "Week"
+    override val filterMonth = "Month"
+    override val filterYear = "Year"
+    override val filterSpecificDate = "Specific Date"
+    override val colDateLabel = "Date"
+    override val colStatementLabel = "Statement"
+    override val colMovementLabel = "Movement"
+    override val colBalanceLabel = "Balance"
+    override val totalRecordsCountLabel = "Records"
+    override val actionsMenuDesc = "Row Actions"
+    override val tileNewPurchase = "Purchase Invoice"
+    override val tileNewPayment = "Payment"
+    override val tileNewExpense = "Expense"
+    override val tileNewDebt = "New Debt"
+    override val tileReports = "Reports"
+    override val tileShops = "Shops"
+    override val tileOperations = "Operations Log"
+    override val tileCreditPurchases = "Credit Purchases"
+    override val tilePaymentsLog = "Payments Log"
+    override val tileExpensesLog = "Cash Expenses"
+    override val tileDebts = "Personal Debts"
+    override val tileDebtForYou = "Owed to You"
+    override val tileDebtOnYou = "You Owe"
+    override val tileShopping = "Shopping List"
+    override val tileAnalytics = "Analytics"
+    override val tileBackup = "Backup"
+    override val tileSettings = "Settings"
+    override val tileAbout = "Guide"
+    override val homeIconsVisibilityTitle = "Home Screen Icons"
+    override val homeIconsVisibilityDesc = "Show or hide any tile from the Home screen. Settings always stays visible."
+    override val showAllHomeIconsBtn = "Show All Icons"
+    override val settingsPinnedNote = "Settings remains visible so you can always adjust preferences."
+    override val groupQuickActions = "Quick Entry"
+    override val groupShopsLedgers = "Shops & Ledgers"
+    override val groupPersonalDebts = "Personal Debts"
+    override val groupReportsTools = "Reports & Tools"
+    override val invalidDateRequired = "A valid date is required; empty dates are not allowed."
+    override val negativeAmountRejected = "Negative or invalid amounts are not permitted."
+    override val doubleEntryTitle = "Double-Entry Trial Balance"
+    override val debitColLabel = "Debit"
+    override val creditColLabel = "Credit"
+    override val balancedStatusLabel = "Ledger Balanced 100%"
+    override val trialBalanceCountLabel = "Balanced Entries"
+    override val overpaymentCreditLabel = "Credit Surplus"
+    override val filterDateRange = "From - To"
+    override val selectDateRangeTitle = "Select Search Period"
+    override val rangeFromLabel = "From Date"
+    override val rangeToLabel = "To Date"
+    override val clearRangeBtn = "Clear"
+    override val colorThemeTitle = "Modern Color Themes"
+    override val colorThemeDesc = "Pick a curated color palette (works with Light & Dark)"
+    override val themePaletteRoyalNavy = "Royal Navy & Gold"
+    override val themePaletteEmerald = "Modern Emerald"
+    override val themePaletteSapphire = "Sapphire Tech"
+    override val themePaletteAmethyst = "Indigo Amethyst"
+    override val themePaletteCopper = "Warm Copper"
+    override val themePaletteTeal = "Slate Teal"
+    override val pdfColorThemeTitle = "PDF Report Color Design"
+    override val pdfColorThemeDesc = "Choose the color palette applied to exported & printed PDF reports"
+    override val pdfThemeMatchApp = "Match App Theme"
+    override val pdfThemeClassicNavy = "Classic Navy & Gold"
+    override val pdfThemeEmerald = "Emerald Finance"
+    override val pdfThemeSapphire = "Royal Sapphire"
+    override val pdfThemePurple = "Royal Purple"
+    override val pdfThemeCopper = "Warm Copper"
+    override val pdfThemeCharcoal = "Charcoal Minimal"
+    override val showDoubleEntryTitle = "Show Trial Balance Card"
+    override val showDoubleEntryDesc = "Show or hide the double-entry Debit/Credit card in Reports"
+    override val hideTrialBalanceBtn = "Hide"
+    override val showTrialBalanceBtn = "Show Trial Balance"
 }
 
 object FrenchStrings : AppStrings {
@@ -2018,6 +2305,27 @@ object FrenchStrings : AppStrings {
     override val dueNotificationsDesc = "Vérification quotidienne et alerte à l'approche d'une échéance"
     override val autoBackupTitle = "Sauvegarde auto fin de journée"
     override val autoBackupDesc = "Enregistre une copie à jour chaque soir à 23h30 et supprime les anciennes copies locales"
+    override val googleDriveTitle = "Sauvegarde Google Drive"
+    override val googleDriveDesc = "Envoyez vos sauvegardes chaque jour vers votre propre Google Drive, supprimez les anciennes ou restaurez directement."
+    override val connectGoogleDriveBtn = "Connecter Google Drive"
+    override val switchGoogleAccountBtn = "Changer de compte"
+    override val disconnectGoogleDriveBtn = "Déconnecter"
+    override val driveConnectedAsLabel = "Compte connecté"
+    override val driveNotConnectedLabel = "Aucun compte Google connecté"
+    override val driveAutoDailyTitle = "Envoi auto quotidien sur Google Drive"
+    override val driveAutoDailyDesc = "Envoie automatiquement une copie à jour chaque jour sur votre compte Google Drive"
+    override val driveDeleteOldTitle = "Supprimer les anciennes copies sur Drive"
+    override val driveDeleteOldDesc = "Supprime automatiquement les anciennes sauvegardes sur Google Drive après chaque nouvel envoi"
+    override val driveBackupNowBtn = "Sauvegarder sur Drive maintenant"
+    override val driveRefreshListBtn = "Actualiser"
+    override val driveBackupsListTitle = "Sauvegardes sur Google Drive"
+    override val driveBackupsEmpty = "Aucune sauvegarde trouvée sur Google Drive."
+    override val lastDriveBackupLabel = "Dernier envoi Drive"
+    override val driveDeleteConfirmMsg = "Cette sauvegarde sera supprimée définitivement de votre Google Drive."
+    override val driveSyncingMsg = "Synchronisation avec Google Drive..."
+    override val driveUploadSuccessMsg = "Sauvegarde envoyée sur Google Drive."
+    override val driveAuthFailedMsg = "Impossible d'autoriser Google Drive sur cet appareil."
+    override val driveManageInBackupHint = "Connectez votre compte Google dans Sauvegarde pour activer l'envoi quotidien."
     override val reportDisplaySettingsTitle = "Affichage des rapports"
     override val showExtraReportDetailsTitle = "Afficher les détails des rapports"
     override val showExtraReportDetailsDesc = "Afficher les onglets, achats, paiements, dépenses et mouvement net (par défaut : relevé de compte uniquement)"
@@ -2174,6 +2482,79 @@ object FrenchStrings : AppStrings {
     override val thisShopOnlyFilter = "Cette boutique"
     override val payBtnLabel = "Payer"
     override val searchBtnLabel = "Rechercher"
+    override val searchScreenHint = "Rechercher sur cet écran..."
+    override val noSearchResults = "Aucun résultat correspondant."
+    override val filterToday = "Aujourd'hui"
+    override val filterWeek = "Semaine"
+    override val filterMonth = "Mois"
+    override val filterYear = "Année"
+    override val filterSpecificDate = "Date précise"
+    override val colDateLabel = "Date"
+    override val colStatementLabel = "Libellé"
+    override val colMovementLabel = "Mouvement"
+    override val colBalanceLabel = "Solde"
+    override val totalRecordsCountLabel = "Écritures"
+    override val actionsMenuDesc = "Actions"
+    override val tileNewPurchase = "Facture achat"
+    override val tileNewPayment = "Paiement"
+    override val tileNewExpense = "Dépense"
+    override val tileNewDebt = "Nouvelle dette"
+    override val tileReports = "Rapports"
+    override val tileShops = "Boutiques"
+    override val tileOperations = "Opérations"
+    override val tileCreditPurchases = "Achats crédit"
+    override val tilePaymentsLog = "Paiements"
+    override val tileExpensesLog = "Dépenses cash"
+    override val tileDebts = "Dettes"
+    override val tileDebtForYou = "On vous doit"
+    override val tileDebtOnYou = "Vous devez"
+    override val tileShopping = "Courses"
+    override val tileAnalytics = "Analyses"
+    override val tileBackup = "Sauvegarde"
+    override val tileSettings = "Paramètres"
+    override val tileAbout = "Guide"
+    override val homeIconsVisibilityTitle = "Icônes de l'accueil"
+    override val homeIconsVisibilityDesc = "Affichez ou masquez chaque icône de l'accueil. Paramètres reste toujours visible."
+    override val showAllHomeIconsBtn = "Tout afficher"
+    override val settingsPinnedNote = "Paramètres reste toujours visible pour ajuster vos préférences."
+    override val groupQuickActions = "Actions rapides"
+    override val groupShopsLedgers = "Boutiques & Journaux"
+    override val groupPersonalDebts = "Dettes personnelles"
+    override val groupReportsTools = "Rapports & Outils"
+    override val invalidDateRequired = "Une date valide est requise ; les dates vides sont interdites."
+    override val negativeAmountRejected = "Les montants négatifs ou invalides sont interdits."
+    override val doubleEntryTitle = "Balance en partie double"
+    override val debitColLabel = "Débit"
+    override val creditColLabel = "Crédit"
+    override val balancedStatusLabel = "Écriture équilibrée 100%"
+    override val trialBalanceCountLabel = "Écritures équilibrées"
+    override val overpaymentCreditLabel = "Surplus créditeur"
+    override val filterDateRange = "De - À"
+    override val selectDateRangeTitle = "Période de recherche"
+    override val rangeFromLabel = "Date début"
+    override val rangeToLabel = "Date fin"
+    override val clearRangeBtn = "Effacer"
+    override val colorThemeTitle = "Thèmes & Couleurs modernes"
+    override val colorThemeDesc = "Choisissez votre palette moderne (Clair & Sombre)"
+    override val themePaletteRoyalNavy = "Bleu Royal & Or"
+    override val themePaletteEmerald = "Émeraude Moderne"
+    override val themePaletteSapphire = "Saphir Tech"
+    override val themePaletteAmethyst = "Indigo Améthyste"
+    override val themePaletteCopper = "Cuivre Chaleureux"
+    override val themePaletteTeal = "Turquoise Ardoise"
+    override val pdfColorThemeTitle = "Couleurs des rapports PDF"
+    override val pdfColorThemeDesc = "Choisissez la palette des rapports et relevés PDF exportés ou imprimés"
+    override val pdfThemeMatchApp = "Identique au thème"
+    override val pdfThemeClassicNavy = "Marine & Or Classique"
+    override val pdfThemeEmerald = "Émeraude Finance"
+    override val pdfThemeSapphire = "Saphir Royal"
+    override val pdfThemePurple = "Violet Prestige"
+    override val pdfThemeCopper = "Cuivre Chaleureux"
+    override val pdfThemeCharcoal = "Anthracite Épuré"
+    override val showDoubleEntryTitle = "Afficher la balance double"
+    override val showDoubleEntryDesc = "Afficher ou masquer la balance débit/crédit dans les rapports"
+    override val hideTrialBalanceBtn = "Masquer"
+    override val showTrialBalanceBtn = "Afficher la balance"
 }
 
 fun stringsForLanguage(code: String?): AppStrings = when (AppLanguage.fromCode(code)) {

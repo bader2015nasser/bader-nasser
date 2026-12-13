@@ -29,13 +29,23 @@ data class AppSettings(
     val customShopCategories: List<String> = emptyList(),
     val customExpenseCategories: List<String> = emptyList(),
     val themeMode: String = "DARK",
+    val colorTheme: String = "ROYAL_NAVY",
+    val pdfColorTheme: String = "MATCH_APP",
     val biometricEnabled: Boolean = false,
     val dueNotificationsEnabled: Boolean = false,
     val autoDailyBackupEnabled: Boolean = true,
+    val googleDriveBackupEnabled: Boolean = false,
+    val googleDriveDeleteOldEnabled: Boolean = true,
+    val googleDriveEmail: String = "",
+    val googleDriveFolderId: String = "",
+    val lastDriveBackupAt: String = "",
+    val lastDriveBackupDate: String = "",
+    val lastDriveSyncStatus: String = "",
     val languageCode: String = "ar",
     val fontScale: Float = 0f,
     val fontStyleMode: String = "MODERN",
     val showExtraReportDetails: Boolean = false,
+    val showDoubleEntryBalance: Boolean = true,
     val hiddenSections: Set<String> = emptySet(),
     val bottomNavSections: List<String> = DEFAULT_BOTTOM_NAV_SECTIONS,
     val startupDhikrEnabled: Boolean = true,
@@ -56,7 +66,12 @@ data class AppSettings(
         val ALL_BOTTOM_NAV_CANDIDATES = listOf(
             "DASHBOARD",
             "TRANSACTIONS",
+            "CREDIT_PURCHASES",
+            "PAYMENTS_LOG",
+            "EXPENSES_LOG",
             "PERSONAL_DEBTS",
+            "DEBTS_OWED_TO_ME",
+            "DEBTS_OWED_BY_ME",
             "REPORTS",
             "SHOPPING_LIST",
             "ANALYTICS",
@@ -91,14 +106,24 @@ class SettingsStore(private val context: Context) {
         val CUSTOM_SHOP_CATS = stringPreferencesKey("custom_shop_cats")
         val CUSTOM_EXP_CATS = stringPreferencesKey("custom_exp_cats")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val COLOR_THEME = stringPreferencesKey("color_theme")
+        val PDF_COLOR_THEME = stringPreferencesKey("pdf_color_theme")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
         val DUE_NOTIFICATIONS_ENABLED = booleanPreferencesKey("due_notifications_enabled")
         val AUTO_WEEKLY_BACKUP_ENABLED = booleanPreferencesKey("auto_weekly_backup_enabled")
         val AUTO_DAILY_BACKUP_ENABLED = booleanPreferencesKey("auto_daily_backup_enabled")
+        val GOOGLE_DRIVE_BACKUP_ENABLED = booleanPreferencesKey("google_drive_backup_enabled")
+        val GOOGLE_DRIVE_DELETE_OLD_ENABLED = booleanPreferencesKey("google_drive_delete_old_enabled")
+        val GOOGLE_DRIVE_EMAIL = stringPreferencesKey("google_drive_email")
+        val GOOGLE_DRIVE_FOLDER_ID = stringPreferencesKey("google_drive_folder_id")
+        val LAST_DRIVE_BACKUP_AT = stringPreferencesKey("last_drive_backup_at")
+        val LAST_DRIVE_BACKUP_DATE = stringPreferencesKey("last_drive_backup_date")
+        val LAST_DRIVE_SYNC_STATUS = stringPreferencesKey("last_drive_sync_status")
         val LANGUAGE_CODE = stringPreferencesKey("language_code")
         val FONT_SCALE = floatPreferencesKey("font_scale")
         val FONT_STYLE_MODE = stringPreferencesKey("font_style_mode")
         val SHOW_EXTRA_REPORT_DETAILS = booleanPreferencesKey("show_extra_report_details")
+        val SHOW_DOUBLE_ENTRY_BALANCE = booleanPreferencesKey("show_double_entry_balance")
         val HIDDEN_SECTIONS = stringPreferencesKey("hidden_sections")
         val BOTTOM_NAV_SECTIONS = stringPreferencesKey("bottom_nav_sections")
         val STARTUP_DHIKR_ENABLED = booleanPreferencesKey("startup_dhikr_enabled")
@@ -119,15 +144,25 @@ class SettingsStore(private val context: Context) {
         customShopCategories = decodeList(prefs[Keys.CUSTOM_SHOP_CATS]),
         customExpenseCategories = decodeList(prefs[Keys.CUSTOM_EXP_CATS]),
         themeMode = prefs[Keys.THEME_MODE] ?: "DARK",
+        colorTheme = prefs[Keys.COLOR_THEME] ?: "ROYAL_NAVY",
+        pdfColorTheme = prefs[Keys.PDF_COLOR_THEME] ?: "MATCH_APP",
         biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
         dueNotificationsEnabled = prefs[Keys.DUE_NOTIFICATIONS_ENABLED] ?: false,
         autoDailyBackupEnabled = prefs[Keys.AUTO_DAILY_BACKUP_ENABLED]
             ?: prefs[Keys.AUTO_WEEKLY_BACKUP_ENABLED]
             ?: true,
+        googleDriveBackupEnabled = prefs[Keys.GOOGLE_DRIVE_BACKUP_ENABLED] ?: false,
+        googleDriveDeleteOldEnabled = prefs[Keys.GOOGLE_DRIVE_DELETE_OLD_ENABLED] ?: true,
+        googleDriveEmail = prefs[Keys.GOOGLE_DRIVE_EMAIL] ?: "",
+        googleDriveFolderId = prefs[Keys.GOOGLE_DRIVE_FOLDER_ID] ?: "",
+        lastDriveBackupAt = prefs[Keys.LAST_DRIVE_BACKUP_AT] ?: "",
+        lastDriveBackupDate = prefs[Keys.LAST_DRIVE_BACKUP_DATE] ?: "",
+        lastDriveSyncStatus = prefs[Keys.LAST_DRIVE_SYNC_STATUS] ?: "",
         languageCode = prefs[Keys.LANGUAGE_CODE] ?: "ar",
         fontScale = prefs[Keys.FONT_SCALE] ?: 0f,
         fontStyleMode = prefs[Keys.FONT_STYLE_MODE] ?: "MODERN",
         showExtraReportDetails = prefs[Keys.SHOW_EXTRA_REPORT_DETAILS] ?: false,
+        showDoubleEntryBalance = prefs[Keys.SHOW_DOUBLE_ENTRY_BALANCE] ?: true,
         hiddenSections = decodeList(prefs[Keys.HIDDEN_SECTIONS]).toSet(),
         bottomNavSections = AppSettings.sanitizeBottomNavSections(
             prefs[Keys.BOTTOM_NAV_SECTIONS]?.let(::decodeList)
@@ -157,13 +192,23 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.CUSTOM_SHOP_CATS] = encodeList(next.customShopCategories)
             prefs[Keys.CUSTOM_EXP_CATS] = encodeList(next.customExpenseCategories)
             prefs[Keys.THEME_MODE] = next.themeMode
+            prefs[Keys.COLOR_THEME] = next.colorTheme
+            prefs[Keys.PDF_COLOR_THEME] = next.pdfColorTheme
             prefs[Keys.BIOMETRIC_ENABLED] = next.biometricEnabled
             prefs[Keys.DUE_NOTIFICATIONS_ENABLED] = next.dueNotificationsEnabled
             prefs[Keys.AUTO_DAILY_BACKUP_ENABLED] = next.autoDailyBackupEnabled
+            prefs[Keys.GOOGLE_DRIVE_BACKUP_ENABLED] = next.googleDriveBackupEnabled
+            prefs[Keys.GOOGLE_DRIVE_DELETE_OLD_ENABLED] = next.googleDriveDeleteOldEnabled
+            prefs[Keys.GOOGLE_DRIVE_EMAIL] = next.googleDriveEmail
+            prefs[Keys.GOOGLE_DRIVE_FOLDER_ID] = next.googleDriveFolderId
+            prefs[Keys.LAST_DRIVE_BACKUP_AT] = next.lastDriveBackupAt
+            prefs[Keys.LAST_DRIVE_BACKUP_DATE] = next.lastDriveBackupDate
+            prefs[Keys.LAST_DRIVE_SYNC_STATUS] = next.lastDriveSyncStatus
             prefs[Keys.LANGUAGE_CODE] = next.languageCode
             prefs[Keys.FONT_SCALE] = next.fontScale
             prefs[Keys.FONT_STYLE_MODE] = next.fontStyleMode
             prefs[Keys.SHOW_EXTRA_REPORT_DETAILS] = next.showExtraReportDetails
+            prefs[Keys.SHOW_DOUBLE_ENTRY_BALANCE] = next.showDoubleEntryBalance
             prefs[Keys.HIDDEN_SECTIONS] = encodeList(next.hiddenSections.toList())
             prefs[Keys.BOTTOM_NAV_SECTIONS] = encodeList(
                 AppSettings.sanitizeBottomNavSections(next.bottomNavSections)

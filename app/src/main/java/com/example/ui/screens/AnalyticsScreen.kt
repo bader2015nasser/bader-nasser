@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +31,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,7 +46,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,11 +66,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.util.AppLanguage
 import com.example.data.util.AppStrings
+import com.example.data.util.DateFilterPreset
 import com.example.data.util.FormatUtils
 import com.example.data.util.LocalAppStrings
 import com.example.ui.HesabUiState
 import com.example.ui.components.BmSoftBrandText
+import com.example.ui.components.CompactDateSearchBar
+import com.example.ui.components.DoubleEntryAuditCard
 import com.example.ui.components.EmptyStateBox
+import com.example.ui.components.LedgerExportActionBar
 import com.example.ui.components.MonthlyAnalyticsChart
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusBadgePill
@@ -79,15 +94,25 @@ private data class DecisionRecommendation(
 @Composable
 fun AnalyticsScreen(
     uiState: HesabUiState,
+    searchExpanded: Boolean = false,
+    onDismissSearch: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onDatePresetChange: (DateFilterPreset, String) -> Unit = { _, _ -> },
+    onClearSearchAndDate: () -> Unit = {},
     onQuickPay: (String) -> Unit,
     onOpenShopStatement: (String) -> Unit,
     onOpenReports: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onPreviewReport: () -> Unit = {},
+    onPrintReport: () -> Unit = {},
+    onSharePdf: () -> Unit = {},
+    onShareText: () -> Unit = {}
 ) {
     val str = LocalAppStrings.current
     val hc = HesabTheme.colors
     val context = LocalContext.current
     val cur = uiState.settings.currency
+    val aq = uiState.screenSearchQuery.trim().lowercase()
 
     val cal = remember { Calendar.getInstance() }
     val elapsedDays = remember(cal) { cal.get(Calendar.DAY_OF_MONTH).coerceAtLeast(1) }
@@ -276,11 +301,73 @@ fun AnalyticsScreen(
         }
     }
 
+    val filteredDebtShops = remember(topDebtShops, aq) {
+        if (aq.isEmpty()) topDebtShops.take(5)
+        else topDebtShops.filter {
+            it.shop.name.lowercase().contains(aq) ||
+                it.shop.category.lowercase().contains(aq) ||
+                FormatUtils.shopCategoryDisplay(it.shop.category).lowercase().contains(aq)
+        }
+    }
+    val filteredRecs = remember(recommendations, aq) {
+        if (aq.isEmpty()) recommendations
+        else recommendations.filter {
+            it.title.lowercase().contains(aq) || it.body.lowercase().contains(aq)
+        }
+    }
+    val filteredExpensesBreakdown = remember(uiState.monthExpenseBreakdown, aq) {
+        if (aq.isEmpty()) uiState.monthExpenseBreakdown
+        else uiState.monthExpenseBreakdown.filter {
+            it.category.lowercase().contains(aq) ||
+                FormatUtils.expenseCategoryDisplay(it.category).lowercase().contains(aq)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "analytics_search_bar") {
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically(animationSpec = spring()) + fadeIn(),
+                exit = shrinkVertically(animationSpec = spring()) + fadeOut()
+            ) {
+                CompactDateSearchBar(
+                    query = uiState.screenSearchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    datePreset = uiState.dateFilterPreset,
+                    specificDateIso = uiState.specificDateIso,
+                    onPresetChange = onDatePresetChange,
+                    onClearAll = onClearSearchAndDate,
+                    placeholder = str.searchScreenHint,
+                    testTagPrefix = "analytics",
+                    onDismissSearch = onDismissSearch
+                )
+            }
+        }
+        item(key = "analytics_export_and_audit") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LedgerExportActionBar(
+                    onPreviewPdf = onPreviewReport,
+                    onPrint = onPrintReport,
+                    onSharePdf = onSharePdf,
+                    onShareText = onShareText,
+                    testTagPrefix = "analytics_export"
+                )
+                if (uiState.settings.showDoubleEntryBalance) {
+                    DoubleEntryAuditCard(
+                        totalDebit = uiState.trialBalance.totalDebit,
+                        totalCredit = uiState.trialBalance.totalCredit,
+                        entryCount = uiState.trialBalance.entryCount,
+                        isBalanced = uiState.trialBalance.isBalanced,
+                        currency = cur,
+                        onPreviewReport = onPreviewReport
+                    )
+                }
+            }
+        }
         item {
             HealthScoreHeroCard(
                 score = healthScore,
@@ -300,19 +387,20 @@ fun AnalyticsScreen(
             )
         }
 
-        item {
-            SectionCard(
-                title = str.recommendationsTitle,
-                trailing = {
-                    Icon(
-                        imageVector = Icons.Rounded.Insights,
-                        contentDescription = null,
-                        tint = hc.gold
-                    )
-                }
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    recommendations.forEach { rec ->
+        if (aq.isEmpty() || filteredRecs.isNotEmpty()) {
+            item {
+                SectionCard(
+                    title = str.recommendationsTitle,
+                    trailing = {
+                        Icon(
+                            imageVector = Icons.Rounded.Insights,
+                            contentDescription = null,
+                            tint = hc.gold
+                        )
+                    }
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        filteredRecs.forEach { rec ->
                         val bg = if (rec.isWarning) hc.redBadgeBg else hc.greenBadgeBg
                         val border = if (rec.isWarning) hc.redBadgeBorder else hc.greenBadgeBorder
                         val fg = if (rec.isWarning) hc.red else hc.green
@@ -372,6 +460,7 @@ fun AnalyticsScreen(
                     }
                 }
             }
+        }
         }
 
         if (currentMonthTrend != null && prevMonthTrend != null) {
@@ -481,14 +570,14 @@ fun AnalyticsScreen(
 
         item {
             SectionCard(title = str.debtPriorityTitle) {
-                if (topDebtShops.isEmpty()) {
+                if (filteredDebtShops.isEmpty()) {
                     EmptyStateBox(
-                        icon = Icons.Rounded.Payments,
-                        message = str.statusSettled
+                        icon = if (aq.isNotEmpty()) Icons.Rounded.Search else Icons.Rounded.Payments,
+                        message = if (aq.isNotEmpty()) str.noSearchResults else str.statusSettled
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        topDebtShops.take(5).forEachIndexed { idx, sb ->
+                        filteredDebtShops.forEachIndexed { idx, sb ->
                             val sharePct = if (totalPositiveDebt > 0.0) {
                                 ((sb.balance / totalPositiveDebt) * 100.0).roundToInt().coerceIn(0, 100)
                             } else 0
@@ -555,7 +644,7 @@ fun AnalyticsScreen(
                                     }
                                 }
                             }
-                            if (idx < topDebtShops.take(5).lastIndex) {
+                            if (idx < filteredDebtShops.lastIndex) {
                                 HorizontalDivider(color = hc.cardBorder)
                             }
                         }
@@ -603,7 +692,7 @@ fun AnalyticsScreen(
             }
         }
 
-        if (uiState.monthExpenseBreakdown.isNotEmpty() || uiState.activeRecurringMonthlyTotal > 0.0) {
+        if (filteredExpensesBreakdown.isNotEmpty() || (aq.isEmpty() && uiState.activeRecurringMonthlyTotal > 0.0)) {
             item {
                 SectionCard(
                     title = str.expenseBreakdownTitle,
@@ -643,11 +732,11 @@ fun AnalyticsScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
-                            if (uiState.monthExpenseBreakdown.isNotEmpty()) {
+                            if (filteredExpensesBreakdown.isNotEmpty()) {
                                 HorizontalDivider(color = hc.cardBorder)
                             }
                         }
-                        uiState.monthExpenseBreakdown.forEach { cat ->
+                        filteredExpensesBreakdown.forEach { cat ->
                             val barColor = when {
                                 cat.percent >= 45 -> hc.red
                                 cat.percent >= 25 -> hc.gold

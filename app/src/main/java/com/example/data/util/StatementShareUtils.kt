@@ -40,6 +40,157 @@ object StatementShareUtils {
     private const val DEVELOPER_WHATSAPP = "+967717806060"
     private const val DEVELOPER_TELEGRAM = "@BM_2026_SOFT"
 
+    data class PdfPaletteSpec(
+        val key: String,
+        val primaryHex: String,
+        val primaryDarkHex: String,
+        val primaryMidHex: String,
+        val accentHex: String,
+        val accentLightHex: String,
+        val tableHeaderBgHex: String,
+        val zebraBgHex: String,
+        val badgeBgHex: String,
+        val primaryColorInt: Int,
+        val primaryDarkInt: Int,
+        val accentColorInt: Int,
+        val accentLightInt: Int,
+        val tableHeaderBgInt: Int,
+        val zebraBgInt: Int,
+        val subHeaderInt: Int
+    )
+
+    private fun rgbInt(r: Int, g: Int, b: Int): Int =
+        (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
+
+    fun resolvePdfPalette(
+        pdfColorTheme: String = "MATCH_APP",
+        appColorTheme: String = "ROYAL_NAVY"
+    ): PdfPaletteSpec {
+        val effectiveKey = if (pdfColorTheme.equals("MATCH_APP", ignoreCase = true) || pdfColorTheme.isBlank()) {
+            when (appColorTheme.trim().uppercase()) {
+                "EMERALD_LUXE" -> "EMERALD_FINANCE"
+                "SAPPHIRE_TECH" -> "ROYAL_SAPPHIRE"
+                "INDIGO_AMETHYST" -> "PURPLE_LUXURY"
+                "COPPER_BRONZE" -> "WARM_BURGUNDY"
+                "SLATE_TEAL" -> "MODERN_SLATE"
+                else -> "CLASSIC_NAVY"
+            }
+        } else {
+            pdfColorTheme.trim().uppercase()
+        }
+
+        return when (effectiveKey) {
+            "EMERALD_FINANCE" -> PdfPaletteSpec(
+                key = "EMERALD_FINANCE",
+                primaryHex = "#065F46",
+                primaryDarkHex = "#04382B",
+                primaryMidHex = "#047857",
+                accentHex = "#10B981",
+                accentLightHex = "#6EE7B7",
+                tableHeaderBgHex = "#ECFDF5",
+                zebraBgHex = "#F4FBF8",
+                badgeBgHex = "#D1FAE5",
+                primaryColorInt = rgbInt(6, 95, 70),
+                primaryDarkInt = rgbInt(4, 56, 43),
+                accentColorInt = rgbInt(16, 185, 129),
+                accentLightInt = rgbInt(110, 231, 183),
+                tableHeaderBgInt = rgbInt(236, 253, 245),
+                zebraBgInt = rgbInt(244, 251, 248),
+                subHeaderInt = rgbInt(209, 250, 229)
+            )
+            "ROYAL_SAPPHIRE" -> PdfPaletteSpec(
+                key = "ROYAL_SAPPHIRE",
+                primaryHex = "#0369A1",
+                primaryDarkHex = "#0C4A6E",
+                primaryMidHex = "#0284C7",
+                accentHex = "#38BDF8",
+                accentLightHex = "#BAE6FD",
+                tableHeaderBgHex = "#EFF6FF",
+                zebraBgHex = "#F5F9FF",
+                badgeBgHex = "#DBEAFE",
+                primaryColorInt = rgbInt(3, 105, 161),
+                primaryDarkInt = rgbInt(12, 74, 110),
+                accentColorInt = rgbInt(56, 189, 248),
+                accentLightInt = rgbInt(186, 230, 253),
+                tableHeaderBgInt = rgbInt(239, 246, 255),
+                zebraBgInt = rgbInt(245, 249, 255),
+                subHeaderInt = rgbInt(219, 234, 254)
+            )
+            "PURPLE_LUXURY" -> PdfPaletteSpec(
+                key = "PURPLE_LUXURY",
+                primaryHex = "#5B21B6",
+                primaryDarkHex = "#3B0764",
+                primaryMidHex = "#6D28D9",
+                accentHex = "#A78BFA",
+                accentLightHex = "#DDD6FE",
+                tableHeaderBgHex = "#F5F3FF",
+                zebraBgHex = "#FAF8FF",
+                badgeBgHex = "#EDE9FE",
+                primaryColorInt = rgbInt(91, 33, 182),
+                primaryDarkInt = rgbInt(59, 7, 100),
+                accentColorInt = rgbInt(167, 139, 250),
+                accentLightInt = rgbInt(221, 214, 254),
+                tableHeaderBgInt = rgbInt(245, 243, 255),
+                zebraBgInt = rgbInt(250, 248, 255),
+                subHeaderInt = rgbInt(237, 233, 254)
+            )
+            "WARM_BURGUNDY" -> PdfPaletteSpec(
+                key = "WARM_BURGUNDY",
+                primaryHex = "#78350F",
+                primaryDarkHex = "#451A03",
+                primaryMidHex = "#B45309",
+                accentHex = "#F59E0B",
+                accentLightHex = "#FDE68A",
+                tableHeaderBgHex = "#FFFBEB",
+                zebraBgHex = "#FDF8F3",
+                badgeBgHex = "#FEF3C7",
+                primaryColorInt = rgbInt(120, 53, 15),
+                primaryDarkInt = rgbInt(69, 26, 3),
+                accentColorInt = rgbInt(245, 158, 11),
+                accentLightInt = rgbInt(253, 230, 138),
+                tableHeaderBgInt = rgbInt(255, 251, 235),
+                zebraBgInt = rgbInt(253, 248, 243),
+                subHeaderInt = rgbInt(254, 243, 199)
+            )
+            "MODERN_SLATE" -> PdfPaletteSpec(
+                key = "MODERN_SLATE",
+                primaryHex = "#1E293B",
+                primaryDarkHex = "#0F172A",
+                primaryMidHex = "#334155",
+                accentHex = "#2DD4BF",
+                accentLightHex = "#99F6E4",
+                tableHeaderBgHex = "#F0FDFA",
+                zebraBgHex = "#F8FAFC",
+                badgeBgHex = "#CCFBF1",
+                primaryColorInt = rgbInt(30, 41, 59),
+                primaryDarkInt = rgbInt(15, 23, 42),
+                accentColorInt = rgbInt(45, 212, 191),
+                accentLightInt = rgbInt(153, 246, 228),
+                tableHeaderBgInt = rgbInt(240, 253, 250),
+                zebraBgInt = rgbInt(248, 250, 252),
+                subHeaderInt = rgbInt(204, 251, 241)
+            )
+            else -> PdfPaletteSpec(
+                key = "CLASSIC_NAVY",
+                primaryHex = "#153956",
+                primaryDarkHex = "#102A43",
+                primaryMidHex = "#1D4E78",
+                accentHex = "#D4A017",
+                accentLightHex = "#F6D56E",
+                tableHeaderBgHex = "#EEF2F6",
+                zebraBgHex = "#F8FAFC",
+                badgeBgHex = "#E2E8F0",
+                primaryColorInt = rgbInt(21, 57, 86),
+                primaryDarkInt = rgbInt(16, 42, 67),
+                accentColorInt = rgbInt(212, 160, 23),
+                accentLightInt = rgbInt(246, 213, 110),
+                tableHeaderBgInt = rgbInt(238, 242, 246),
+                zebraBgInt = rgbInt(248, 250, 252),
+                subHeaderInt = rgbInt(219, 234, 254)
+            )
+        }
+    }
+
     private fun formatBmSoftHtml(escapedText: String): String {
         val styled = "<span dir=\"ltr\" style=\"unicode-bidi:isolate;display:inline-block;\">BM-SOFT<sup style=\"font-size:0.54em;line-height:0;vertical-align:super;font-weight:700;margin-left:1px;\">®</sup></span>"
         return escapedText
@@ -492,7 +643,8 @@ object StatementShareUtils {
         rep: ReportCalculation,
         cur: String,
         strings: AppStrings = ArabicStrings,
-        context: Context? = null
+        context: Context? = null,
+        pdfTheme: PdfPaletteSpec = resolvePdfPalette()
     ): String {
         val esc = FormatUtils::escapeHtml
         val isRtl = strings.lang.isRtl
@@ -886,12 +1038,12 @@ object StatementShareUtils {
                     print-color-adjust: exact;
                 }
                 .header {
-                    background: linear-gradient(135deg, #102a43 0%, #1d4e78 100%);
+                    background: linear-gradient(135deg, ${pdfTheme.primaryDarkHex} 0%, ${pdfTheme.primaryMidHex} 100%);
                     color: #ffffff;
                     border-radius: 12px;
                     padding: 18px 20px;
                     margin-bottom: 14px;
-                    border-bottom: 4px solid #d4a017;
+                    border-bottom: 4px solid ${pdfTheme.accentHex};
                 }
                 .header-top {
                     display: flex;
@@ -901,7 +1053,7 @@ object StatementShareUtils {
                 }
                 .brand-name {
                     font-size: 11px;
-                    color: #f6d56e;
+                    color: ${pdfTheme.accentLightHex};
                     font-weight: 700;
                     letter-spacing: 0.4px;
                     margin-bottom: 4px;
@@ -951,19 +1103,19 @@ object StatementShareUtils {
                     min-width: 130px;
                     background: #ffffff;
                     border: 1px solid #cbd5e1;
-                    border-top: 3px solid #153956;
+                    border-top: 3px solid ${pdfTheme.primaryHex};
                     border-radius: 10px;
                     padding: 10px 12px;
                 }
                 .kpi-label { font-size: 10.5px; color: #64748b; margin-bottom: 4px; }
-                .kpi-value { font-size: 14.5px; font-weight: 800; color: #153956; font-variant-numeric: tabular-nums; }
+                .kpi-value { font-size: 14.5px; font-weight: 800; color: ${pdfTheme.primaryHex}; font-variant-numeric: tabular-nums; }
                 .bottom-balance-bar {
-                    background: linear-gradient(135deg, #102a43 0%, #153956 100%);
+                    background: linear-gradient(135deg, ${pdfTheme.primaryDarkHex} 0%, ${pdfTheme.primaryHex} 100%);
                     color: #ffffff;
                     border-radius: 10px;
                     padding: 12px 16px;
                     margin: 10px 0 14px 0;
-                    border-$alignEdge: 5px solid #d4a017;
+                    border-$alignEdge: 5px solid ${pdfTheme.accentHex};
                     display: flex;
                     justify-content: space-between;
                     align-items: center;
@@ -983,15 +1135,15 @@ object StatementShareUtils {
                 .bottom-balance-value {
                     font-size: 16px;
                     font-weight: 800;
-                    color: #f6d56e;
+                    color: ${pdfTheme.accentLightHex};
                     font-variant-numeric: tabular-nums;
                     white-space: nowrap;
                 }
                 .section-title {
                     font-size: 13.5px;
                     font-weight: 800;
-                    color: #153956;
-                    border-$alignEdge: 4px solid #d4a017;
+                    color: ${pdfTheme.primaryHex};
+                    border-$alignEdge: 4px solid ${pdfTheme.accentHex};
                     padding-$alignEdge: 8px;
                     margin: 14px 0 8px 0;
                 }
@@ -1010,14 +1162,14 @@ object StatementShareUtils {
                     vertical-align: middle;
                 }
                 th {
-                    background: #eef2f6;
-                    color: #153956;
+                    background: ${pdfTheme.tableHeaderBgHex};
+                    color: ${pdfTheme.primaryHex};
                     font-weight: 700;
                 }
-                tbody tr:nth-child(even) { background: #f8fafc; }
+                tbody tr:nth-child(even) { background: ${pdfTheme.zebraBgHex}; }
                 .open-row { background: #fffbeb !important; }
                 .total-row td {
-                    background: #153956 !important;
+                    background: ${pdfTheme.primaryHex} !important;
                     color: #ffffff !important;
                     font-weight: 800;
                 }
@@ -1026,8 +1178,8 @@ object StatementShareUtils {
                 .credit { color: #15803d; }
                 .badge {
                     display: inline-block;
-                    background: #e2e8f0;
-                    color: #153956;
+                    background: ${pdfTheme.badgeBgHex};
+                    color: ${pdfTheme.primaryHex};
                     border-radius: 6px;
                     padding: 2px 6px;
                     font-size: 10.5px;
@@ -1092,8 +1244,8 @@ object StatementShareUtils {
                     vertical-align: middle;
                     margin-$oppositeEdge: 6px;
                 }
-                .bar-fill { height: 100%; background: #153956; border-radius: 6px; }
-                .bar-teal { background: #0f766e; }
+                .bar-fill { height: 100%; background: ${pdfTheme.primaryHex}; border-radius: 6px; }
+                .bar-teal { background: ${pdfTheme.accentHex}; }
                 .pct { font-size: 10.5px; font-weight: 700; color: #334155; }
                 .sign-row {
                     display: flex;
@@ -1115,7 +1267,7 @@ object StatementShareUtils {
                     margin-top: 14px;
                     background: #f1f5f9;
                     border: 1px solid #cbd5e1;
-                    border-top: 3px solid #153956;
+                    border-top: 3px solid ${pdfTheme.primaryHex};
                     border-radius: 10px;
                     padding: 12px 14px;
                     page-break-inside: avoid;
@@ -1199,7 +1351,8 @@ object StatementShareUtils {
         context: Context,
         rep: ReportCalculation,
         currency: String,
-        strings: AppStrings = ArabicStrings
+        strings: AppStrings = ArabicStrings,
+        pdfTheme: PdfPaletteSpec = resolvePdfPalette()
     ): File = withContext(Dispatchers.IO) {
         val exportDir = File(context.cacheDir, "exports").apply { if (!exists()) mkdirs() }
         val fileName = SecurityUtils.sanitizeSafeFileName(
@@ -1325,16 +1478,16 @@ object StatementShareUtils {
         var canvas = page.canvas
         var y = margin
 
-        val navyDark = Color.rgb(16, 42, 67)
-        val navyMid = Color.rgb(29, 78, 120)
-        val navyPrimary = Color.rgb(21, 57, 86)
-        val goldColor = Color.rgb(212, 160, 23)
+        val navyDark = pdfTheme.primaryDarkInt
+        val navyMid = pdfTheme.primaryColorInt
+        val navyPrimary = pdfTheme.primaryColorInt
+        val goldColor = pdfTheme.accentColorInt
         val borderColor = Color.rgb(203, 213, 225)
-        val slateSoft = Color.rgb(248, 250, 252)
+        val slateSoft = pdfTheme.zebraBgInt
         val footerSlate = Color.rgb(241, 245, 249)
-        val thBgColor = Color.rgb(238, 242, 246)
+        val thBgColor = pdfTheme.tableHeaderBgInt
         val openRowColor = Color.rgb(255, 251, 235)
-        val tealColor = Color.rgb(15, 118, 110)
+        val tealColor = pdfTheme.accentColorInt
         val trackColor = Color.rgb(226, 232, 240)
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1365,7 +1518,7 @@ object StatementShareUtils {
         }
 
         val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(246, 213, 110)
+            color = pdfTheme.accentLightInt
             textSize = 9.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
@@ -1375,7 +1528,7 @@ object StatementShareUtils {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val subHeaderPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(219, 234, 254)
+            color = pdfTheme.subHeaderInt
             textSize = 9.5f
         }
         val refTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -2293,7 +2446,8 @@ object StatementShareUtils {
         payload: DebtVoucherPayload,
         currency: String,
         strings: AppStrings = ArabicStrings,
-        context: Context? = null
+        context: Context? = null,
+        pdfTheme: PdfPaletteSpec = resolvePdfPalette()
     ): String {
         val dir = if (strings.lang.isRtl) "rtl" else "ltr"
         val textAlign = if (strings.lang.isRtl) "right" else "left"
@@ -2332,11 +2486,11 @@ object StatementShareUtils {
               <style>
                 * { box-sizing: border-box; }
                 body { font-family: Tahoma, Arial, sans-serif; margin: 18px; color: #0F172A; background: #FFF; }
-                .voucher { max-width: 720px; margin: auto; border: 2px solid #0B131E; border-radius: 14px; overflow: hidden; }
-                .header { background: linear-gradient(135deg, #0B131E, #162438); color: #F8FAFC; padding: 18px 20px; border-bottom: 4px solid #E5B54B; display: flex; justify-content: space-between; align-items: center; }
-                .brand { color: #E5B54B; font-size: 13px; font-weight: 700; }
+                .voucher { max-width: 720px; margin: auto; border: 2px solid ${pdfTheme.primaryDarkHex}; border-radius: 14px; overflow: hidden; }
+                .header { background: linear-gradient(135deg, ${pdfTheme.primaryDarkHex}, ${pdfTheme.primaryMidHex}); color: #F8FAFC; padding: 18px 20px; border-bottom: 4px solid ${pdfTheme.accentHex}; display: flex; justify-content: space-between; align-items: center; }
+                .brand { color: ${pdfTheme.accentLightHex}; font-size: 13px; font-weight: 700; }
                 .vtitle { font-size: 20px; font-weight: 800; margin-top: 4px; }
-                .vno { background: rgba(229,181,75,0.16); border: 1px solid #E5B54B; color: #E5B54B; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 13px; }
+                .vno { background: rgba(255,255,255,0.12); border: 1px solid ${pdfTheme.accentHex}; color: ${pdfTheme.accentLightHex}; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 13px; }
                 .amt-banner { background: $accentBg; border-bottom: 1px solid #E2E8F0; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; }
                 .amt-lbl { font-size: 13px; color: #475569; font-weight: 600; }
                 .amt-val { font-size: 24px; font-weight: 800; color: $accentHex; }
@@ -2394,7 +2548,8 @@ object StatementShareUtils {
         context: Context,
         payload: DebtVoucherPayload,
         currency: String,
-        strings: AppStrings = ArabicStrings
+        strings: AppStrings = ArabicStrings,
+        pdfTheme: PdfPaletteSpec = resolvePdfPalette()
     ): File = withContext(Dispatchers.IO) {
         val exportDir = File(context.cacheDir, "exports").apply { if (!exists()) mkdirs() }
         val safeParty = SecurityUtils.sanitizeSafeFileName(payload.personName, "voucher")
@@ -2438,10 +2593,10 @@ object StatementShareUtils {
             else -> Color.rgb(220, 38, 38)
         }
 
-        val navyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(11, 19, 30) }
-        val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(229, 181, 75) }
+        val navyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pdfTheme.primaryDarkInt }
+        val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pdfTheme.accentColorInt }
         val bannerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentFill }
-        val metaBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(248, 250, 252) }
+        val metaBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pdfTheme.zebraBgInt }
         val whiteBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(203, 213, 225)
@@ -2461,7 +2616,7 @@ object StatementShareUtils {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val goldSubPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(229, 181, 75)
+            color = pdfTheme.accentLightInt
             textSize = 11f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
@@ -2736,7 +2891,8 @@ object StatementShareUtils {
         payload: PersonDebtStatementPayload,
         currency: String,
         strings: AppStrings = ArabicStrings,
-        context: Context? = null
+        context: Context? = null,
+        pdfTheme: PdfPaletteSpec = resolvePdfPalette()
     ): String {
         val dir = if (strings.lang.isRtl) "rtl" else "ltr"
         val align = if (strings.lang.isRtl) "right" else "left"
@@ -2779,13 +2935,13 @@ object StatementShareUtils {
               <style>
                 body { font-family: Tahoma, Arial, sans-serif; margin: 18px; color: #0F172A; background: #FFF; }
                 .box { max-width: 780px; margin: auto; border: 1.5px solid #CBD5E1; border-radius: 14px; overflow: hidden; }
-                .hdr { background: #0B131E; color: #F8FAFC; padding: 18px 20px; border-bottom: 4px solid #E5B54B; }
-                .brand { color: #E5B54B; font-size: 13px; font-weight: 700; }
+                .hdr { background: linear-gradient(135deg, ${pdfTheme.primaryDarkHex}, ${pdfTheme.primaryMidHex}); color: #F8FAFC; padding: 18px 20px; border-bottom: 4px solid ${pdfTheme.accentHex}; }
+                .brand { color: ${pdfTheme.accentLightHex}; font-size: 13px; font-weight: 700; }
                 .title { font-size: 20px; font-weight: 800; margin-top: 4px; }
-                .net { background: #F8FAFC; padding: 12px 20px; border-bottom: 1px solid #E2E8F0; font-size: 16px; font-weight: 800; color: $netColor; }
+                .net { background: ${pdfTheme.zebraBgHex}; padding: 12px 20px; border-bottom: 1px solid #E2E8F0; font-size: 16px; font-weight: 800; color: $netColor; }
                 table { width: 100%; border-collapse: collapse; }
                 th, td { padding: 10px 12px; border-bottom: 1px solid #E2E8F0; text-align: $align; font-size: 12.5px; }
-                th { background: #F1F5F9; color: #334155; font-weight: 700; }
+                th { background: ${pdfTheme.tableHeaderBgHex}; color: ${pdfTheme.primaryHex}; font-weight: 700; }
                 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
                 .debit { color: #DC2626; }
                 .credit { color: #16A34A; }
@@ -2835,7 +2991,8 @@ object StatementShareUtils {
         context: Context,
         payload: PersonDebtStatementPayload,
         currency: String,
-        strings: AppStrings = ArabicStrings
+        strings: AppStrings = ArabicStrings,
+        pdfTheme: PdfPaletteSpec = resolvePdfPalette()
     ): File = withContext(Dispatchers.IO) {
         val exportDir = File(context.cacheDir, "exports").apply { if (!exists()) mkdirs() }
         val safeParty = SecurityUtils.sanitizeSafeFileName(payload.personName, "person")
@@ -2866,9 +3023,9 @@ object StatementShareUtils {
         var page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
         var canvas = page.canvas
 
-        val navyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(11, 19, 30) }
-        val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(229, 181, 75) }
-        val netFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(248, 250, 252) }
+        val navyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pdfTheme.primaryDarkInt }
+        val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pdfTheme.accentColorInt }
+        val netFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pdfTheme.zebraBgInt }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(203, 213, 225)
             style = Paint.Style.STROKE
@@ -2880,7 +3037,7 @@ object StatementShareUtils {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val goldSubPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(229, 181, 75)
+            color = pdfTheme.accentLightInt
             textSize = 10.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
@@ -3040,6 +3197,350 @@ object StatementShareUtils {
         canvas.translate(margin, (pageHeight - margin - fL.height).coerceAtLeast(y + 8f))
         fL.draw(canvas)
         canvas.restore()
+
+        document.finishPage(page)
+        FileOutputStream(outFile).use { fos -> document.writeTo(fos) }
+        document.close()
+        outFile
+    }
+
+    data class SectionTableExportPayload(
+        val slug: String,
+        val title: String,
+        val subtitle: String,
+        val columns: List<String>,
+        val rows: List<List<String>>,
+        val summaryPairs: List<Pair<String, String>>,
+        val footerLabel: String,
+        val footerValue: String,
+        val footerIsCredit: Boolean = false,
+        val footerIsOwed: Boolean = false
+    )
+
+    fun buildSectionExportText(
+        payload: SectionTableExportPayload,
+        strings: AppStrings = ArabicStrings
+    ): String = buildString {
+        appendLine("📊 *${payload.title}*")
+        if (payload.subtitle.isNotBlank()) appendLine(payload.subtitle)
+        appendLine()
+        if (payload.summaryPairs.isNotEmpty()) {
+            payload.summaryPairs.forEach { (k, v) ->
+                appendLine("• $k: $v")
+            }
+            appendLine()
+        }
+        payload.rows.take(40).forEach { cols ->
+            appendLine("• ${cols.joinToString(" | ")}")
+        }
+        if (payload.rows.size > 40) {
+            appendLine("... (+${payload.rows.size - 40})")
+        }
+        appendLine()
+        appendLine("*${payload.footerLabel}: ${payload.footerValue}*")
+        append("${strings.appName} · $DEVELOPER_NAME")
+    }
+
+    fun buildSectionExportHtml(
+        payload: SectionTableExportPayload,
+        strings: AppStrings = ArabicStrings,
+        pdfTheme: PdfPaletteSpec = resolvePdfPalette()
+    ): String {
+        val dir = if (strings.lang.isRtl) "rtl" else "ltr"
+        val align = if (strings.lang.isRtl) "right" else "left"
+        val issuedAt = FormatUtils.formatDateTimeArabic(FormatUtils.nowISO(), strings.lang.code, "-")
+        fun esc(s: String) = FormatUtils.escapeHtml(s)
+        val kpiHtml = payload.summaryPairs.joinToString("") { (k, v) ->
+            """<div class="kpi"><div class="kl">${esc(k)}</div><div class="kv">${esc(v)}</div></div>"""
+        }
+        val thHtml = payload.columns.joinToString("") { "<th>${esc(it)}</th>" }
+        val trHtml = if (payload.rows.isEmpty()) {
+            """<tr><td colspan="${payload.columns.size.coerceAtLeast(1)}" style="text-align:center;color:#64748B;">${esc(strings.noMovementsPeriod)}</td></tr>"""
+        } else {
+            payload.rows.joinToString("") { cols ->
+                val tds = cols.joinToString("") { "<td>${esc(it)}</td>" }
+                "<tr>$tds</tr>"
+            }
+        }
+        val footColor = when {
+            payload.footerIsOwed -> "#F87171"
+            payload.footerIsCredit -> "#4ADE80"
+            else -> "#FFFFFF"
+        }
+        return """
+            <!DOCTYPE html>
+            <html dir="$dir" lang="${strings.lang.code}">
+            <head>
+              <meta charset="UTF-8" />
+              <style>
+                * { box-sizing: border-box; }
+                body { font-family: Tahoma, Arial, sans-serif; margin: 18px; color: #0F172A; background: #FFF; }
+                .wrap { max-width: 900px; margin: auto; }
+                .hdr { background: linear-gradient(135deg, ${pdfTheme.primaryDarkHex}, ${pdfTheme.primaryMidHex}); color: #F8FAFC; padding: 16px 20px; border-radius: 12px; border-bottom: 4px solid ${pdfTheme.accentHex}; margin-bottom: 12px; }
+                .brand { color: ${pdfTheme.accentLightHex}; font-size: 12px; font-weight: 700; }
+                .title { font-size: 19px; font-weight: 800; margin-top: 4px; }
+                .sub { font-size: 12px; color: #E2E8F0; margin-top: 4px; }
+                .kpis { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+                .kpi { flex: 1 1 160px; border: 1px solid #CBD5E1; border-top: 3px solid ${pdfTheme.primaryHex}; border-radius: 8px; padding: 9px 12px; background: ${pdfTheme.zebraBgHex}; }
+                .kl { font-size: 11px; color: #64748B; font-weight: 700; }
+                .kv { font-size: 14px; font-weight: 800; margin-top: 3px; color: ${pdfTheme.primaryHex}; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+                th { background: ${pdfTheme.primaryHex}; color: #FFFFFF; font-size: 12px; padding: 9px 8px; text-align: $align; }
+                td { border: 1px solid #CBD5E1; padding: 7px 8px; font-size: 12px; text-align: $align; }
+                tr:nth-child(even) td { background: ${pdfTheme.zebraBgHex}; }
+                .net { background: ${pdfTheme.primaryDarkHex}; color: #FFFFFF; border-radius: 10px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; border-inline-start: 5px solid ${pdfTheme.accentHex}; margin-bottom: 12px; }
+                .ftr { text-align: center; font-size: 11px; color: #475569; padding: 10px; border: 1px solid #E2E8F0; border-radius: 8px; background: #F8FAFC; }
+              </style>
+            </head>
+            <body>
+              <div class="wrap">
+                <div class="hdr">
+                  <div class="brand">${esc(strings.appName)} · ${formatBmSoftHtml("BM-SOFT®")}</div>
+                  <div class="title">${esc(payload.title)}</div>
+                  ${if (payload.subtitle.isNotBlank()) "<div class=\"sub\">${esc(payload.subtitle)}</div>" else ""}
+                </div>
+                ${if (payload.summaryPairs.isNotEmpty()) "<div class=\"kpis\">$kpiHtml</div>" else ""}
+                <table>
+                  <thead><tr>$thHtml</tr></thead>
+                  <tbody>$trHtml</tbody>
+                </table>
+                <div class="net">
+                  <span style="font-weight:700;">${esc(payload.footerLabel)}</span>
+                  <span style="font-size:16px;font-weight:800;color:$footColor;">${esc(payload.footerValue)}</span>
+                </div>
+                <div class="ftr">
+                  ${formatBmSoftHtml(esc(strings.devFooterLine))} · $issuedAt<br/>
+                  Email: $DEVELOPER_EMAIL · WhatsApp: $DEVELOPER_WHATSAPP · Telegram: $DEVELOPER_TELEGRAM
+                </div>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    suspend fun generateSectionExportPdf(
+        context: Context,
+        payload: SectionTableExportPayload,
+        strings: AppStrings = ArabicStrings,
+        pdfTheme: PdfPaletteSpec = resolvePdfPalette()
+    ): File = withContext(Dispatchers.IO) {
+        val exportDir = File(context.cacheDir, "exports").apply { if (!exists()) mkdirs() }
+        val fileName = SecurityUtils.sanitizeSafeFileName(
+            "hesab-${payload.slug}-${FormatUtils.todayISO()}.pdf",
+            "section-report.pdf"
+        )
+        val outFile = SecurityUtils.resolveConfinedFile(exportDir, fileName)
+
+        val pageWidth = 595
+        val pageHeight = 842
+        val margin = 28f
+        val contentWidth = pageWidth - margin * 2f
+        val isRtl = strings.lang.isRtl
+        val dirHeuristic = if (isRtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR
+
+        fun makeLayout(text: CharSequence, paint: TextPaint, maxW: Float): StaticLayout {
+            val formatted = formatBmSoftPdfText(text)
+            return StaticLayout.Builder
+                .obtain(formatted, 0, formatted.length, paint, maxW.toInt().coerceAtLeast(18))
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setTextDirection(dirHeuristic)
+                .setLineSpacing(2f, 1.12f)
+                .setIncludePad(false)
+                .build()
+        }
+
+        val navyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pdfTheme.primaryColorInt }
+        val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pdfTheme.accentColorInt }
+        val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        val zebraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pdfTheme.zebraBgInt }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(203, 213, 225)
+            style = Paint.Style.STROKE
+            strokeWidth = 0.8f
+        }
+        val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pdfTheme.accentLightInt
+            textSize = 10f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 15.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pdfTheme.subHeaderInt
+            textSize = 9.5f
+        }
+        val thPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 9.2f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val cellPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(15, 23, 42)
+            textSize = 8.8f
+        }
+        val kpiLabelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(100, 116, 139)
+            textSize = 8.4f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val kpiValPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(15, 23, 42)
+            textSize = 10.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val footPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(100, 116, 139)
+            textSize = 8.5f
+        }
+
+        val document = PdfDocument()
+        var pageNum = 1
+        var page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+        var canvas = page.canvas
+        var y = margin
+
+        fun nextPage() {
+            document.finishPage(page)
+            pageNum++
+            page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+            canvas = page.canvas
+            y = margin
+        }
+
+        fun ensureSpace(needed: Float): Boolean {
+            if (y + needed > pageHeight - 48f) {
+                nextPage()
+                return true
+            }
+            return false
+        }
+
+        // Header banner
+        val brandL = makeLayout("${strings.appName} · $DEVELOPER_NAME", brandPaint, contentWidth - 24f)
+        val titleL = makeLayout(payload.title, titlePaint, contentWidth - 24f)
+        val subL = if (payload.subtitle.isNotBlank()) makeLayout(payload.subtitle, subPaint, contentWidth - 24f) else null
+        val hH = brandL.height + titleL.height + (subL?.height ?: 0) + 28f
+        val hRect = RectF(margin, y, pageWidth - margin, y + hH)
+        canvas.drawRoundRect(hRect, 10f, 10f, navyPaint)
+        canvas.drawRect(margin, hRect.bottom - 3.5f, pageWidth - margin, hRect.bottom, goldPaint)
+        var hy = y + 10f
+        canvas.save(); canvas.translate(margin + 12f, hy); brandL.draw(canvas); canvas.restore()
+        hy += brandL.height + 3f
+        canvas.save(); canvas.translate(margin + 12f, hy); titleL.draw(canvas); canvas.restore()
+        hy += titleL.height + 3f
+        if (subL != null) {
+            canvas.save(); canvas.translate(margin + 12f, hy); subL.draw(canvas); canvas.restore()
+        }
+        y = hRect.bottom + 10f
+
+        // Summary KPI strip
+        if (payload.summaryPairs.isNotEmpty()) {
+            val pairs = if (isRtl) payload.summaryPairs.reversed() else payload.summaryPairs
+            val gap = 6f
+            val cardW = (contentWidth - gap * (pairs.size - 1)) / pairs.size
+            val layouts = pairs.map { (k, v) ->
+                makeLayout(k, kpiLabelPaint, cardW - 12f) to makeLayout(v, kpiValPaint, cardW - 12f)
+            }
+            val cardH = layouts.maxOf { (l, v) -> l.height + v.height } + 18f
+            ensureSpace(cardH + 8f)
+            layouts.forEachIndexed { idx, (kl, vl) ->
+                val x = margin + idx * (cardW + gap)
+                val r = RectF(x, y, x + cardW, y + cardH)
+                canvas.drawRoundRect(r, 7f, 7f, zebraPaint)
+                canvas.drawRoundRect(r, 7f, 7f, borderPaint)
+                canvas.save(); canvas.translate(x + 6f, y + 6f); kl.draw(canvas); canvas.translate(0f, kl.height + 3f); vl.draw(canvas); canvas.restore()
+            }
+            y += cardH + 10f
+        }
+
+        // Table
+        val colCount = payload.columns.size.coerceAtLeast(1)
+        val rawCols = if (isRtl) payload.columns.reversed() else payload.columns
+        val colWidths = List(colCount) { idx ->
+            when {
+                colCount == 4 && ((!isRtl && idx == 1) || (isRtl && idx == 2)) -> contentWidth * 0.40f
+                colCount == 4 -> contentWidth * 0.20f
+                else -> contentWidth / colCount
+            }
+        }
+
+        fun drawHeader() {
+            val hl = rawCols.mapIndexed { i, h -> makeLayout(h, thPaint, colWidths[i] - 10f) }
+            val rh = (hl.maxOf { it.height.toFloat() } + 12f).coerceAtLeast(22f)
+            var cx = margin
+            colWidths.forEachIndexed { i, cw ->
+                val rect = RectF(cx, y, cx + cw, y + rh)
+                canvas.drawRect(rect, navyPaint)
+                canvas.drawRect(rect, borderPaint)
+                canvas.save(); canvas.translate(cx + 5f, y + (rh - hl[i].height) / 2f); hl[i].draw(canvas); canvas.restore()
+                cx += cw
+            }
+            y += rh
+        }
+
+        ensureSpace(44f)
+        drawHeader()
+
+        payload.rows.forEachIndexed { rIdx, rowCols ->
+            val ordered = if (isRtl) rowCols.reversed() else rowCols
+            val layouts = ordered.mapIndexed { i, text ->
+                makeLayout(text, cellPaint, (colWidths.getOrElse(i) { contentWidth / colCount }) - 10f)
+            }
+            val rh = (layouts.maxOfOrNull { it.height.toFloat() } ?: 14f) + 10f
+            val rowH = rh.coerceAtLeast(20f)
+            if (ensureSpace(rowH)) drawHeader()
+            val bg = if (rIdx % 2 == 1) zebraPaint else whitePaint
+            var cx = margin
+            colWidths.forEachIndexed { i, cw ->
+                val rect = RectF(cx, y, cx + cw, y + rowH)
+                canvas.drawRect(rect, bg)
+                canvas.drawRect(rect, borderPaint)
+                val l = layouts.getOrNull(i)
+                if (l != null) {
+                    canvas.save(); canvas.translate(cx + 5f, y + (rowH - l.height) / 2f); l.draw(canvas); canvas.restore()
+                }
+                cx += cw
+            }
+            y += rowH
+        }
+        y += 10f
+
+        // Unified bottom balance bar
+        val valColor = when {
+            payload.footerIsOwed -> Color.rgb(248, 113, 113)
+            payload.footerIsCredit -> Color.rgb(74, 222, 128)
+            else -> Color.WHITE
+        }
+        val netTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 11f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val netValPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = valColor
+            textSize = 12f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val fLblL = makeLayout(payload.footerLabel, netTitlePaint, contentWidth * 0.56f)
+        val fValL = makeLayout(payload.footerValue, netValPaint, contentWidth * 0.36f)
+        val fBoxH = maxOf(fLblL.height, fValL.height) + 18f
+        ensureSpace(fBoxH + 34f)
+        val fRect = RectF(margin, y, pageWidth - margin, y + fBoxH)
+        canvas.drawRoundRect(fRect, 8f, 8f, navyPaint)
+        if (isRtl) {
+            canvas.save(); canvas.translate(fRect.right - 12f - contentWidth * 0.56f, y + (fBoxH - fLblL.height) / 2f); fLblL.draw(canvas); canvas.restore()
+            canvas.save(); canvas.translate(fRect.left + 12f, y + (fBoxH - fValL.height) / 2f); fValL.draw(canvas); canvas.restore()
+        } else {
+            canvas.save(); canvas.translate(fRect.left + 12f, y + (fBoxH - fLblL.height) / 2f); fLblL.draw(canvas); canvas.restore()
+            canvas.save(); canvas.translate(fRect.right - 12f - contentWidth * 0.36f, y + (fBoxH - fValL.height) / 2f); fValL.draw(canvas); canvas.restore()
+        }
+        y = fRect.bottom + 8f
+
+        val devL = makeLayout("${strings.devFooterLine} · $DEVELOPER_EMAIL · $DEVELOPER_WHATSAPP", footPaint, contentWidth)
+        canvas.save(); canvas.translate(margin, y); devL.draw(canvas); canvas.restore()
 
         document.finishPage(page)
         FileOutputStream(outFile).use { fos -> document.writeTo(fos) }

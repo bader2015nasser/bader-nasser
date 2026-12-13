@@ -12,6 +12,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+enum class DateFilterPreset {
+    ALL,
+    TODAY,
+    WEEK,
+    MONTH,
+    YEAR,
+    SPECIFIC_DATE,
+    CUSTOM_RANGE
+}
+
 object FormatUtils {
     val DEFAULT_SHOP_CATEGORIES = listOf(
         "بقالة", "خضار وفواكه", "مخبز", "لحوم ودواجن", "مياه وغاز", "صيدلية", "كهرباء وطاقة", "مواصلات", "أخرى"
@@ -79,6 +89,23 @@ object FormatUtils {
         return if (parsed.isFinite()) parsed else null
     }
 
+    /**
+     * Strictly parses non-negative numbers. Rejects explicit '-' signs, NaN, Infinity, or negative values.
+     */
+    fun parseStrictNonNegativeNumber(raw: String?): Double? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = raw.trim()
+        if (trimmed.contains('-') || trimmed.contains('−')) return null
+        val parsed = parseLocalizedNumber(trimmed) ?: return null
+        if (!parsed.isFinite() || parsed < 0.0) return null
+        return roundMoney(parsed)
+    }
+
+    fun parseStrictPositiveNumber(raw: String?): Double? {
+        val v = parseStrictNonNegativeNumber(raw) ?: return null
+        return if (v > 0.0) v else null
+    }
+
     fun formatInputNumber(v: Double): String {
         val n = roundMoney(v)
         return if (abs(n - n.roundToLong()) < 1e-9) {
@@ -127,6 +154,84 @@ object FormatUtils {
         val cal = Calendar.getInstance()
         cal.add(Calendar.DAY_OF_YEAR, -days)
         return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+
+    fun daysAgoFromISO(baseIso: String, days: Int): String {
+        return try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+            val parsed = sdf.parse(baseIso) ?: return daysAgoISO(days)
+            val cal = Calendar.getInstance()
+            cal.time = parsed
+            cal.add(Calendar.DAY_OF_YEAR, -days)
+            sdf.format(cal.time)
+        } catch (_: Exception) {
+            daysAgoISO(days)
+        }
+    }
+
+    fun encodeDateRange(fromIso: String, toIso: String): String {
+        val cleanFrom = fromIso.trim().takeIf { isISODate(it) } ?: ""
+        val cleanTo = toIso.trim().takeIf { isISODate(it) } ?: ""
+        if (cleanFrom.isBlank() && cleanTo.isBlank()) return ""
+        val (orderedFrom, orderedTo) = if (
+            cleanFrom.isNotBlank() && cleanTo.isNotBlank() && cleanFrom > cleanTo
+        ) {
+            cleanTo to cleanFrom
+        } else {
+            cleanFrom to cleanTo
+        }
+        return "$orderedFrom..$orderedTo"
+    }
+
+    fun decodeDateRange(raw: String?): Pair<String, String> {
+        if (raw.isNullOrBlank()) return "" to ""
+        val idx = raw.indexOf("..")
+        if (idx < 0) {
+            val single = raw.trim().takeIf { isISODate(it) } ?: ""
+            return single to single
+        }
+        val f = raw.substring(0, idx).trim().takeIf { isISODate(it) } ?: ""
+        val t = raw.substring(idx + 2).trim().takeIf { isISODate(it) } ?: ""
+        return if (f.isNotBlank() && t.isNotBlank() && f > t) t to f else f to t
+    }
+
+    fun resolveDateRange(
+        preset: DateFilterPreset,
+        specificDateIso: String = "",
+        todayIso: String = todayISO()
+    ): Pair<String, String> = when (preset) {
+        DateFilterPreset.ALL -> "" to ""
+        DateFilterPreset.TODAY -> todayIso to todayIso
+        DateFilterPreset.WEEK -> daysAgoFromISO(todayIso, 6) to todayIso
+        DateFilterPreset.MONTH -> "${todayIso.take(7)}-01" to "${todayIso.take(7)}-31"
+        DateFilterPreset.YEAR -> "${todayIso.take(4)}-01-01" to "${todayIso.take(4)}-12-31"
+        DateFilterPreset.SPECIFIC_DATE -> {
+            val picked = specificDateIso.trim().takeIf { isISODate(it) } ?: todayIso
+            picked to picked
+        }
+        DateFilterPreset.CUSTOM_RANGE -> {
+            val (from, to) = decodeDateRange(specificDateIso)
+            if (from.isBlank() && to.isBlank()) todayIso to todayIso else from to to
+        }
+    }
+
+    fun matchesDateRange(dateIso: String?, fromIso: String, toIso: String): Boolean {
+        if (fromIso.isBlank() && toIso.isBlank()) return true
+        val d = dateIso?.trim().orEmpty()
+        if (d.isBlank()) return false
+        if (fromIso.isNotBlank() && d < fromIso) return false
+        if (toIso.isNotBlank() && d > toIso) return false
+        return true
+    }
+
+    fun matchesDatePreset(
+        dateIso: String?,
+        preset: DateFilterPreset,
+        specificDateIso: String = ""
+    ): Boolean {
+        if (preset == DateFilterPreset.ALL) return true
+        val (fromIso, toIso) = resolveDateRange(preset, specificDateIso)
+        return matchesDateRange(dateIso, fromIso, toIso)
     }
 
     fun isISODate(s: String?): Boolean {

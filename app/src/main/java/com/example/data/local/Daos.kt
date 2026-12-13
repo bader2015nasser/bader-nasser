@@ -90,6 +90,20 @@ data class PersonalDebtAgg(
     val totalPaid: Double
 )
 
+data class UnifiedOperationRow(
+    val kind: String,
+    val entityId: String,
+    val shopId: String,
+    val category: String,
+    val date: String,
+    val createdAt: String,
+    val title: String,
+    val subTitle: String,
+    val amount: Double,
+    val paid: Double,
+    val receiptId: String?
+)
+
 @Dao
 interface ShopDao {
     @Query("SELECT * FROM shops ORDER BY createdAt DESC")
@@ -136,6 +150,9 @@ interface PurchaseDao {
 
     @Query("SELECT COUNT(*) FROM purchases")
     suspend fun getCount(): Int
+
+    @Query("SELECT * FROM purchases WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): PurchaseEntity?
 
     @Query("SELECT receiptId FROM purchases WHERE shopId = :shopId AND receiptId IS NOT NULL")
     suspend fun getReceiptIdsByShopId(shopId: String): List<String>
@@ -200,7 +217,8 @@ interface PurchaseDao {
         WHERE (:query = '' OR p.description LIKE '%' || :query || '%' OR p.date LIKE '%' || :query || '%' OR COALESCE(s.name, '') LIKE '%' || :query || '%')
           AND (:creditOnly = 0 OR p.amount - p.paid > 0.009)
           AND (:withReceiptOnly = 0 OR p.receiptId IS NOT NULL)
-          AND (:monthPrefix = '' OR p.date LIKE :monthPrefix)
+          AND (:fromDate = '' OR p.date >= :fromDate)
+          AND (:toDate = '' OR p.date <= :toDate)
           AND (:shopId = '' OR p.shopId = :shopId)
         ORDER BY p.date DESC, p.createdAt DESC
         LIMIT :limit
@@ -210,7 +228,8 @@ interface PurchaseDao {
         query: String,
         creditOnly: Int,
         withReceiptOnly: Int,
-        monthPrefix: String,
+        fromDate: String,
+        toDate: String,
         shopId: String,
         limit: Int
     ): Flow<List<PurchaseEntity>>
@@ -218,13 +237,14 @@ interface PurchaseDao {
     @Query(
         """
         SELECT COUNT(*) AS count,
-               COALESCE(SUM(p.amount), 0.0) AS totalAmount
+               COALESCE(SUM(CASE WHEN :creditOnly = 1 THEN CASE WHEN p.amount > p.paid THEN p.amount - p.paid ELSE 0.0 END ELSE p.amount END), 0.0) AS totalAmount
         FROM purchases p
         LEFT JOIN shops s ON p.shopId = s.id
         WHERE (:query = '' OR p.description LIKE '%' || :query || '%' OR p.date LIKE '%' || :query || '%' OR COALESCE(s.name, '') LIKE '%' || :query || '%')
           AND (:creditOnly = 0 OR p.amount - p.paid > 0.009)
           AND (:withReceiptOnly = 0 OR p.receiptId IS NOT NULL)
-          AND (:monthPrefix = '' OR p.date LIKE :monthPrefix)
+          AND (:fromDate = '' OR p.date >= :fromDate)
+          AND (:toDate = '' OR p.date <= :toDate)
           AND (:shopId = '' OR p.shopId = :shopId)
         """
     )
@@ -232,9 +252,69 @@ interface PurchaseDao {
         query: String,
         creditOnly: Int,
         withReceiptOnly: Int,
-        monthPrefix: String,
+        fromDate: String,
+        toDate: String,
         shopId: String
     ): Flow<FilteredSummary>
+
+    @Query(
+        """
+        SELECT 'PUR' AS kind, p.id AS entityId, p.shopId AS shopId, '' AS category, p.date AS date, p.createdAt AS createdAt,
+               COALESCE(s.name, '') AS title, p.description AS subTitle, p.amount AS amount, p.paid AS paid, p.receiptId AS receiptId
+        FROM purchases p
+        LEFT JOIN shops s ON p.shopId = s.id
+        WHERE (:query = '' OR p.description LIKE '%' || :query || '%' OR p.date LIKE '%' || :query || '%' OR COALESCE(s.name, '') LIKE '%' || :query || '%')
+          AND (:fromDate = '' OR p.date >= :fromDate)
+          AND (:toDate = '' OR p.date <= :toDate)
+        UNION ALL
+        SELECT 'PAY' AS kind, py.id AS entityId, py.shopId AS shopId, '' AS category, py.date AS date, py.createdAt AS createdAt,
+               COALESCE(s.name, '') AS title, py.note AS subTitle, py.amount AS amount, 0.0 AS paid, py.receiptId AS receiptId
+        FROM payments py
+        LEFT JOIN shops s ON py.shopId = s.id
+        WHERE (:query = '' OR py.note LIKE '%' || :query || '%' OR py.date LIKE '%' || :query || '%' OR COALESCE(s.name, '') LIKE '%' || :query || '%')
+          AND (:fromDate = '' OR py.date >= :fromDate)
+          AND (:toDate = '' OR py.date <= :toDate)
+        UNION ALL
+        SELECT 'EXP' AS kind, e.id AS entityId, '' AS shopId, e.category AS category, e.date AS date, e.createdAt AS createdAt,
+               e.category AS title, e.description AS subTitle, e.amount AS amount, 0.0 AS paid, e.receiptId AS receiptId
+        FROM expenses e
+        WHERE (:query = '' OR e.category LIKE '%' || :query || '%' OR e.description LIKE '%' || :query || '%' OR e.date LIKE '%' || :query || '%')
+          AND (:fromDate = '' OR e.date >= :fromDate)
+          AND (:toDate = '' OR e.date <= :toDate)
+        ORDER BY date DESC, createdAt DESC
+        LIMIT :limit
+        """
+    )
+    fun observeAllOperations(
+        query: String,
+        fromDate: String,
+        toDate: String,
+        limit: Int
+    ): Flow<List<UnifiedOperationRow>>
+
+    @Query(
+        """
+        SELECT (
+            (SELECT COUNT(*) FROM purchases p LEFT JOIN shops s ON p.shopId = s.id
+             WHERE (:query = '' OR p.description LIKE '%' || :query || '%' OR p.date LIKE '%' || :query || '%' OR COALESCE(s.name, '') LIKE '%' || :query || '%')
+               AND (:fromDate = '' OR p.date >= :fromDate)
+               AND (:toDate = '' OR p.date <= :toDate)) +
+            (SELECT COUNT(*) FROM payments py LEFT JOIN shops s ON py.shopId = s.id
+             WHERE (:query = '' OR py.note LIKE '%' || :query || '%' OR py.date LIKE '%' || :query || '%' OR COALESCE(s.name, '') LIKE '%' || :query || '%')
+               AND (:fromDate = '' OR py.date >= :fromDate)
+               AND (:toDate = '' OR py.date <= :toDate)) +
+            (SELECT COUNT(*) FROM expenses e
+             WHERE (:query = '' OR e.category LIKE '%' || :query || '%' OR e.description LIKE '%' || :query || '%' OR e.date LIKE '%' || :query || '%')
+               AND (:fromDate = '' OR e.date >= :fromDate)
+               AND (:toDate = '' OR e.date <= :toDate))
+        )
+        """
+    )
+    fun observeAllOperationsCount(
+        query: String,
+        fromDate: String,
+        toDate: String
+    ): Flow<Int>
 
     @Query(
         """
@@ -370,6 +450,9 @@ interface PaymentDao {
     @Query("SELECT COUNT(*) FROM payments")
     suspend fun getCount(): Int
 
+    @Query("SELECT * FROM payments WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): PaymentEntity?
+
     @Query("SELECT receiptId FROM payments WHERE shopId = :shopId AND receiptId IS NOT NULL")
     suspend fun getReceiptIdsByShopId(shopId: String): List<String>
 
@@ -425,7 +508,8 @@ interface PaymentDao {
         LEFT JOIN shops s ON py.shopId = s.id
         WHERE (:query = '' OR py.note LIKE '%' || :query || '%' OR py.date LIKE '%' || :query || '%' OR COALESCE(s.name, '') LIKE '%' || :query || '%')
           AND (:withReceiptOnly = 0 OR py.receiptId IS NOT NULL)
-          AND (:monthPrefix = '' OR py.date LIKE :monthPrefix)
+          AND (:fromDate = '' OR py.date >= :fromDate)
+          AND (:toDate = '' OR py.date <= :toDate)
         ORDER BY py.date DESC, py.createdAt DESC
         LIMIT :limit
         """
@@ -433,7 +517,8 @@ interface PaymentDao {
     fun observeFiltered(
         query: String,
         withReceiptOnly: Int,
-        monthPrefix: String,
+        fromDate: String,
+        toDate: String,
         limit: Int
     ): Flow<List<PaymentEntity>>
 
@@ -445,13 +530,15 @@ interface PaymentDao {
         LEFT JOIN shops s ON py.shopId = s.id
         WHERE (:query = '' OR py.note LIKE '%' || :query || '%' OR py.date LIKE '%' || :query || '%' OR COALESCE(s.name, '') LIKE '%' || :query || '%')
           AND (:withReceiptOnly = 0 OR py.receiptId IS NOT NULL)
-          AND (:monthPrefix = '' OR py.date LIKE :monthPrefix)
+          AND (:fromDate = '' OR py.date >= :fromDate)
+          AND (:toDate = '' OR py.date <= :toDate)
         """
     )
     fun observeFilteredSummary(
         query: String,
         withReceiptOnly: Int,
-        monthPrefix: String
+        fromDate: String,
+        toDate: String
     ): Flow<FilteredSummary>
 
     @Query(
@@ -538,6 +625,9 @@ interface ExpenseDao {
     @Query("SELECT COUNT(*) FROM expenses")
     suspend fun getCount(): Int
 
+    @Query("SELECT * FROM expenses WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): ExpenseEntity?
+
     @Query(
         """
         SELECT COUNT(*) AS count,
@@ -580,7 +670,8 @@ interface ExpenseDao {
         SELECT * FROM expenses
         WHERE (:query = '' OR category LIKE '%' || :query || '%' OR description LIKE '%' || :query || '%' OR date LIKE '%' || :query || '%')
           AND (:withReceiptOnly = 0 OR receiptId IS NOT NULL)
-          AND (:monthPrefix = '' OR date LIKE :monthPrefix)
+          AND (:fromDate = '' OR date >= :fromDate)
+          AND (:toDate = '' OR date <= :toDate)
           AND (:category = '' OR category = :category)
         ORDER BY date DESC, createdAt DESC
         LIMIT :limit
@@ -589,7 +680,8 @@ interface ExpenseDao {
     fun observeFiltered(
         query: String,
         withReceiptOnly: Int,
-        monthPrefix: String,
+        fromDate: String,
+        toDate: String,
         category: String,
         limit: Int
     ): Flow<List<ExpenseEntity>>
@@ -601,14 +693,16 @@ interface ExpenseDao {
         FROM expenses
         WHERE (:query = '' OR category LIKE '%' || :query || '%' OR description LIKE '%' || :query || '%' OR date LIKE '%' || :query || '%')
           AND (:withReceiptOnly = 0 OR receiptId IS NOT NULL)
-          AND (:monthPrefix = '' OR date LIKE :monthPrefix)
+          AND (:fromDate = '' OR date >= :fromDate)
+          AND (:toDate = '' OR date <= :toDate)
           AND (:category = '' OR category = :category)
         """
     )
     fun observeFilteredSummary(
         query: String,
         withReceiptOnly: Int,
-        monthPrefix: String,
+        fromDate: String,
+        toDate: String,
         category: String
     ): Flow<FilteredSummary>
 

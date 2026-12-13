@@ -75,6 +75,8 @@ dependencies {
   implementation(libs.androidx.biometric)
   implementation(libs.androidx.fragment.ktx)
   implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.androidx.credentials)
+  implementation(libs.play.services.auth)
   // implementation(libs.androidx.camera.camera2)
   // implementation(libs.androidx.camera.core)
   // implementation(libs.androidx.camera.lifecycle)

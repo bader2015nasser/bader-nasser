@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">دفتر حسابي</string>
+    <string name="google_drive_oauth_client_id" translatable="false">231067972062-26okti5v0dsqtj6s12vdkt1co0mqmlk2.apps.googleusercontent.com</string>
 </resources>

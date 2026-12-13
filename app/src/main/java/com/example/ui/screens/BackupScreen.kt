@@ -3,6 +3,12 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +36,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
@@ -50,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,12 +70,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.BackupRecordEntity
+import com.example.data.util.DriveBackupFile
 import com.example.data.util.FormatUtils
+import com.example.data.util.DateFilterPreset
 import com.example.data.util.LocalAppStrings
 import com.example.ui.HesabUiState
 import com.example.ui.components.BmSoftBrandText
+import com.example.ui.components.CompactDateSearchBar
 import com.example.ui.components.ConfirmDialog
 import com.example.ui.components.EmptyStateBox
+import com.example.ui.components.GoogleDriveBackupCard
 import com.example.ui.components.NoticeBanner
 import com.example.ui.components.NoticeTone
 import com.example.ui.components.SectionCard
@@ -78,6 +90,11 @@ private enum class EncryptActionMode { DOWNLOAD, SHARE, EMAIL }
 @Composable
 fun BackupScreen(
     uiState: HesabUiState,
+    searchExpanded: Boolean = false,
+    onDismissSearch: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onDatePresetChange: (DateFilterPreset, String) -> Unit = { _, _ -> },
+    onClearSearchAndDate: () -> Unit = {},
     onCreateBackup: (alsoDownload: Boolean, encryptionPassword: String?, replaceOlderLocalCopies: Boolean) -> Unit,
     onShareLatestBackup: (encryptionPassword: String?) -> Unit,
     onSaveBackupEmail: (email: String) -> Boolean,
@@ -91,14 +108,39 @@ fun BackupScreen(
     onDecryptAndPrepareRestore: (String) -> Unit,
     onCancelEncryptedRestore: () -> Unit,
     onConfirmRestore: () -> Unit,
-    onCancelRestore: () -> Unit
+    onCancelRestore: () -> Unit,
+    onConnectGoogleDrive: () -> Unit = {},
+    onSwitchGoogleDriveAccount: () -> Unit = {},
+    onDisconnectGoogleDrive: () -> Unit = {},
+    onGoogleDriveAutoDailyToggle: (Boolean) -> Unit = {},
+    onGoogleDriveDeleteOldToggle: (Boolean) -> Unit = {},
+    onUploadToGoogleDriveNow: () -> Unit = {},
+    onRefreshGoogleDriveBackups: () -> Unit = {},
+    onRestoreFromGoogleDrive: (DriveBackupFile) -> Unit = {},
+    onDeleteFromGoogleDrive: (DriveBackupFile) -> Unit = {}
 ) {
     val str = LocalAppStrings.current
     val hc = HesabTheme.colors
     var encryptDialogMode by remember { mutableStateOf<EncryptActionMode?>(null) }
     var showExternalRestoreWarning by remember { mutableStateOf(false) }
     var backupPendingDelete by remember { mutableStateOf<BackupRecordEntity?>(null) }
+    var driveFilePendingDelete by remember { mutableStateOf<DriveBackupFile?>(null) }
     var emailInput by remember { mutableStateOf(uiState.settings.backupEmail) }
+
+    val bq = uiState.screenSearchQuery.trim().lowercase()
+    val preset = uiState.dateFilterPreset
+    val specificIso = uiState.specificDateIso
+    val filteredBackups = remember(uiState.backups, bq, preset, specificIso, str.lang.code, str.neverBackedUp) {
+        uiState.backups.filter { record ->
+            val matchesQ = bq.isEmpty() ||
+                record.fileName.lowercase().contains(bq) ||
+                record.createdAt.lowercase().contains(bq) ||
+                FormatUtils.formatDateTimeArabic(record.createdAt, str.lang.code, str.neverBackedUp).lowercase().contains(bq)
+            val matchesD = preset == DateFilterPreset.ALL ||
+                FormatUtils.matchesDatePreset(record.createdAt.take(10), preset, specificIso)
+            matchesQ && matchesD
+        }
+    }
 
     LaunchedEffect(uiState.settings.backupEmail) {
         emailInput = uiState.settings.backupEmail
@@ -117,6 +159,25 @@ fun BackupScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "backup_search_bar") {
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically(animationSpec = spring()) + fadeIn(),
+                exit = shrinkVertically(animationSpec = spring()) + fadeOut()
+            ) {
+                CompactDateSearchBar(
+                    query = uiState.screenSearchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    datePreset = uiState.dateFilterPreset,
+                    specificDateIso = uiState.specificDateIso,
+                    onPresetChange = onDatePresetChange,
+                    onClearAll = onClearSearchAndDate,
+                    placeholder = str.searchScreenHint,
+                    testTagPrefix = "backup",
+                    onDismissSearch = onDismissSearch
+                )
+            }
+        }
         item {
             SectionCard(title = str.backupSectionTitle) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -237,6 +298,24 @@ fun BackupScreen(
                     }
                 }
             }
+        }
+
+        item(key = "google_drive_backup_section") {
+            GoogleDriveBackupCard(
+                settings = uiState.settings,
+                driveBackups = uiState.driveBackups,
+                isDriveBusy = uiState.isDriveBusy,
+                searchQuery = uiState.screenSearchQuery,
+                onConnectDrive = onConnectGoogleDrive,
+                onSwitchAccount = onSwitchGoogleDriveAccount,
+                onDisconnectDrive = onDisconnectGoogleDrive,
+                onAutoDailyToggle = onGoogleDriveAutoDailyToggle,
+                onDeleteOldToggle = onGoogleDriveDeleteOldToggle,
+                onBackupNow = onUploadToGoogleDriveNow,
+                onRefreshList = onRefreshGoogleDriveBackups,
+                onRestoreDriveFile = onRestoreFromGoogleDrive,
+                onRequestDeleteDriveFile = { driveFilePendingDelete = it }
+            )
         }
 
         item {
@@ -364,9 +443,18 @@ fun BackupScreen(
                         icon = Icons.Rounded.Backup,
                         message = str.folderEmpty
                     )
+                } else if (filteredBackups.isEmpty()) {
+                    EmptyStateBox(
+                        icon = Icons.Rounded.Search,
+                        message = str.noSearchResults
+                    )
                 } else {
                     Text(
-                        text = "${uiState.backups.size}",
+                        text = if (filteredBackups.size == uiState.backups.size) {
+                            "${uiState.backups.size}"
+                        } else {
+                            "${filteredBackups.size} / ${uiState.backups.size}"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = hc.gold,
                         fontWeight = FontWeight.Bold
@@ -375,7 +463,7 @@ fun BackupScreen(
             }
         }
 
-        items(uiState.backups, key = { it.id }) { record ->
+        items(filteredBackups, key = { it.id }) { record ->
             var showRecordMenu by remember(record.id) { mutableStateOf(false) }
 
             SectionCard {
@@ -510,6 +598,20 @@ fun BackupScreen(
                 backupPendingDelete = null
             },
             onDismiss = { backupPendingDelete = null }
+        )
+    }
+
+    driveFilePendingDelete?.let { driveFile ->
+        ConfirmDialog(
+            title = str.deleteBackupTitle,
+            message = "${driveFile.name}\n${str.driveDeleteConfirmMsg}",
+            confirmText = str.delete,
+            isDestructive = true,
+            onConfirm = {
+                onDeleteFromGoogleDrive(driveFile)
+                driveFilePendingDelete = null
+            },
+            onDismiss = { driveFilePendingDelete = null }
         )
     }
 

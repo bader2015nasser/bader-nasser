@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
@@ -30,9 +32,16 @@ import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TextSnippet
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,11 +49,13 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +96,7 @@ import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.ReceiptEntity
+import com.example.data.util.DateFilterPreset
 import com.example.data.util.FormatUtils
 import com.example.data.util.LocalAppStrings
 import com.example.data.util.MediaStorage
@@ -202,11 +214,11 @@ fun SearchToggleIconButton(
     IconButton(
         onClick = onClick,
         modifier = modifier
-            .size(48.dp)
+            .size(44.dp)
             .testTag(testTag)
     ) {
         Surface(
-            modifier = Modifier.size(38.dp),
+            modifier = Modifier.size(32.dp),
             shape = CircleShape,
             color = if (isHighlighted) hc.gold.copy(alpha = 0.2f) else hc.surfaceElevated,
             border = BorderStroke(
@@ -219,10 +231,77 @@ fun SearchToggleIconButton(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = contentDescription,
                     tint = if (isHighlighted) hc.gold else hc.textPrimary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
+    }
+}
+
+@Composable
+fun InlineScreenSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onDismissSearch: (() -> Unit)? = null
+) {
+    val str = LocalAppStrings.current
+    val hc = HesabTheme.colors
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = hc.card,
+        border = BorderStroke(1.dp, hc.gold.copy(alpha = 0.55f))
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            singleLine = true,
+            placeholder = {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = str.searchBtnLabel,
+                    tint = hc.gold,
+                    modifier = Modifier.size(20.dp)
+                )
+            },
+            trailingIcon = {
+                if (query.isNotEmpty() || onDismissSearch != null) {
+                    IconButton(
+                        onClick = {
+                            if (query.isNotEmpty()) {
+                                onQueryChange("")
+                            } else {
+                                onDismissSearch?.invoke()
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = str.close,
+                            tint = hc.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            },
+            textStyle = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .heightIn(min = 50.dp)
+                .testTag(testTag)
+        )
     }
 }
 
@@ -446,6 +525,7 @@ fun DatePickerField(
         Box(
             modifier = Modifier
                 .matchParentSize()
+                .padding(end = if (allowClear && value.isNotBlank()) 48.dp else 0.dp)
                 .clickable { showDialog = true }
         )
     }
@@ -929,3 +1009,708 @@ fun EmptyStateBox(
         )
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CompactDateSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    datePreset: DateFilterPreset,
+    specificDateIso: String,
+    onPresetChange: (DateFilterPreset, String) -> Unit,
+    onClearAll: () -> Unit,
+    placeholder: String,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier,
+    onDismissSearch: (() -> Unit)? = null
+) {
+    val str = LocalAppStrings.current
+    val hc = HesabTheme.colors
+    val context = LocalContext.current
+    var showSpecificPicker by remember { mutableStateOf(false) }
+    var showRangePicker by remember { mutableStateOf(false) }
+    var rangeFromDraft by remember { mutableStateOf("") }
+    var rangeToDraft by remember { mutableStateOf("") }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = hc.card,
+        border = BorderStroke(1.dp, hc.gold.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = str.searchBtnLabel,
+                        tint = hc.gold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty() || datePreset != DateFilterPreset.ALL || onDismissSearch != null) {
+                        IconButton(
+                            onClick = {
+                                if (query.isNotEmpty() || datePreset != DateFilterPreset.ALL) {
+                                    onClearAll()
+                                } else {
+                                    onDismissSearch?.invoke()
+                                }
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = str.close,
+                                tint = hc.textSecondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                },
+                textStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 46.dp)
+                    .testTag("${testTagPrefix}_search_input")
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val specificLabel = if (datePreset == DateFilterPreset.SPECIFIC_DATE && specificDateIso.isNotBlank()) {
+                    FormatUtils.formatPhoneDate(specificDateIso, context, str.lang.code, specificDateIso)
+                } else {
+                    str.filterSpecificDate
+                }
+                val customRangeLabel = if (datePreset == DateFilterPreset.CUSTOM_RANGE && specificDateIso.isNotBlank()) {
+                    val (f, t) = FormatUtils.decodeDateRange(specificDateIso)
+                    val fDisp = if (f.isNotBlank()) FormatUtils.formatPhoneDate(f, context, str.lang.code, f) else "…"
+                    val tDisp = if (t.isNotBlank()) FormatUtils.formatPhoneDate(t, context, str.lang.code, t) else "…"
+                    "$fDisp → $tDisp"
+                } else {
+                    str.filterDateRange
+                }
+                val pills = listOf(
+                    DateFilterPreset.TODAY to str.filterToday,
+                    DateFilterPreset.WEEK to str.filterWeek,
+                    DateFilterPreset.MONTH to str.filterMonth,
+                    DateFilterPreset.YEAR to str.filterYear,
+                    DateFilterPreset.SPECIFIC_DATE to specificLabel,
+                    DateFilterPreset.CUSTOM_RANGE to customRangeLabel
+                )
+                pills.forEach { (preset, label) ->
+                    val selected = datePreset == preset
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (selected) hc.gold else hc.surfaceElevated,
+                        border = BorderStroke(1.dp, if (selected) hc.gold else hc.cardBorder),
+                        modifier = Modifier
+                            .heightIn(min = 34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable {
+                                when (preset) {
+                                    DateFilterPreset.SPECIFIC_DATE -> showSpecificPicker = true
+                                    DateFilterPreset.CUSTOM_RANGE -> {
+                                        val (curFrom, curTo) = if (datePreset == DateFilterPreset.CUSTOM_RANGE) {
+                                            FormatUtils.decodeDateRange(specificDateIso)
+                                        } else {
+                                            "" to ""
+                                        }
+                                        rangeFromDraft = curFrom
+                                        rangeToDraft = curTo
+                                        showRangePicker = true
+                                    }
+                                    else -> {
+                                        if (selected) {
+                                            onPresetChange(DateFilterPreset.ALL, "")
+                                        } else {
+                                            onPresetChange(preset, "")
+                                        }
+                                    }
+                                }
+                            }
+                            .testTag("${testTagPrefix}_preset_${preset.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) hc.onGold else hc.textPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSpecificPicker) {
+        val initialMillis = remember(specificDateIso) {
+            if (FormatUtils.isISODate(specificDateIso)) {
+                try {
+                    SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }.parse(specificDateIso)?.time
+                } catch (_: Exception) {
+                    null
+                }
+            } else null
+        }
+        val state = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showSpecificPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        state.selectedDateMillis?.let { millis ->
+                            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                                timeZone = TimeZone.getTimeZone("UTC")
+                            }
+                            onPresetChange(DateFilterPreset.SPECIFIC_DATE, sdf.format(Date(millis)))
+                        }
+                        showSpecificPicker = false
+                    }
+                ) {
+                    Text(str.confirm)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSpecificPicker = false }) {
+                    Text(str.cancel)
+                }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
+
+    if (showRangePicker) {
+        AlertDialog(
+            onDismissRequest = { showRangePicker = false },
+            containerColor = hc.card,
+            title = {
+                Text(
+                    text = str.selectDateRangeTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = hc.textPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DatePickerField(
+                        label = str.rangeFromLabel,
+                        value = rangeFromDraft,
+                        onValueChange = { rangeFromDraft = it },
+                        allowClear = true,
+                        testTag = "range_from_date_picker"
+                    )
+                    DatePickerField(
+                        label = str.rangeToLabel,
+                        value = rangeToDraft,
+                        onValueChange = { rangeToDraft = it },
+                        allowClear = true,
+                        testTag = "range_to_date_picker"
+                    )
+                    if (datePreset == DateFilterPreset.CUSTOM_RANGE ||
+                        rangeFromDraft.isNotBlank() ||
+                        rangeToDraft.isNotBlank()
+                    ) {
+                        TextButton(
+                            onClick = {
+                                rangeFromDraft = ""
+                                rangeToDraft = ""
+                                onPresetChange(DateFilterPreset.ALL, "")
+                                showRangePicker = false
+                            },
+                            modifier = Modifier.testTag("clear_date_range_button")
+                        ) {
+                            Text(str.clearRangeBtn, color = hc.red)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val encoded = FormatUtils.encodeDateRange(rangeFromDraft, rangeToDraft)
+                        if (encoded.isNotBlank()) {
+                            onPresetChange(DateFilterPreset.CUSTOM_RANGE, encoded)
+                        } else {
+                            onPresetChange(DateFilterPreset.ALL, "")
+                        }
+                        showRangePicker = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = hc.gold,
+                        contentColor = hc.onGold
+                    ),
+                    modifier = Modifier.testTag("confirm_date_range_button")
+                ) {
+                    Text(str.confirm, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRangePicker = false }) {
+                    Text(str.cancel, color = hc.textSecondary)
+                }
+            }
+        )
+    }
+}
+
+data class StatementRowAction(
+    val label: String,
+    val onClick: () -> Unit,
+    val isDestructive: Boolean = false
+)
+
+@Composable
+fun StatementTableHeader(
+    modifier: Modifier = Modifier,
+    col1: String? = null,
+    col2: String? = null,
+    col3: String? = null,
+    col4: String? = null
+) {
+    val str = LocalAppStrings.current
+    val hc = HesabTheme.colors
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = hc.surfaceElevated,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        border = BorderStroke(1.dp, hc.cardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = col1 ?: str.colDateLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = hc.gold,
+                maxLines = 1,
+                modifier = Modifier.weight(0.21f)
+            )
+            Text(
+                text = col2 ?: str.colStatementLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = hc.gold,
+                maxLines = 1,
+                modifier = Modifier.weight(0.41f)
+            )
+            Text(
+                text = col3 ?: str.colMovementLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = hc.gold,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                modifier = Modifier.weight(0.19f)
+            )
+            Text(
+                text = col4 ?: str.colBalanceLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = hc.gold,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                modifier = Modifier.weight(0.19f)
+            )
+            Spacer(modifier = Modifier.width(34.dp))
+        }
+    }
+}
+
+@Composable
+fun StatementTableRow(
+    dateText: String,
+    statementTitle: String,
+    statementSubtitle: String = "",
+    movementText: String,
+    movementColor: Color,
+    balanceText: String,
+    balanceColor: Color,
+    actions: List<StatementRowAction>,
+    modifier: Modifier = Modifier,
+    isOddRow: Boolean = false,
+    onRowClick: (() -> Unit)? = null
+) {
+    val str = LocalAppStrings.current
+    val hc = HesabTheme.colors
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(if (isOddRow) hc.surfaceElevated.copy(alpha = 0.42f) else hc.card)
+            .let { base ->
+                if (onRowClick != null) base.clickable { onRowClick() } else base
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = dateText,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = hc.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(0.21f)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(0.41f)
+                    .padding(horizontal = 4.dp)
+            ) {
+                Text(
+                    text = statementTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = hc.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (statementSubtitle.isNotBlank()) {
+                    Text(
+                        text = statementSubtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = hc.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Text(
+                text = movementText,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = movementColor,
+                textAlign = TextAlign.End,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(0.19f)
+            )
+            Text(
+                text = balanceText,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = balanceColor,
+                textAlign = TextAlign.End,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(0.19f)
+                    .padding(start = 4.dp)
+            )
+            Box(contentAlignment = Alignment.Center) {
+                IconButton(
+                    onClick = { if (actions.isNotEmpty()) menuExpanded = true },
+                    enabled = actions.isNotEmpty(),
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = str.actionsMenuDesc,
+                        tint = if (actions.isNotEmpty()) hc.textSecondary else Color.Transparent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    actions.forEach { action ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = action.label,
+                                    color = if (action.isDestructive) hc.red else hc.textPrimary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                action.onClick()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = hc.cardBorder.copy(alpha = 0.6f), thickness = 0.6.dp)
+    }
+}
+
+@Composable
+fun StatementSummaryFooter(
+    count: Int,
+    totalLabel: String,
+    totalValue: String,
+    totalColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val str = LocalAppStrings.current
+    val hc = HesabTheme.colors
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = hc.surfaceElevated,
+        shape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp),
+        border = BorderStroke(1.dp, hc.cardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${str.totalRecordsCountLabel}: $count",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = hc.textSecondary
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "$totalLabel:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = hc.textSecondary
+                )
+                Text(
+                    text = totalValue,
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = totalColor
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun LedgerExportActionBar(
+    onPreviewPdf: () -> Unit,
+    onPrint: () -> Unit,
+    onSharePdf: () -> Unit,
+    onShareText: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "section_export"
+) {
+    val str = LocalAppStrings.current
+    val hc = HesabTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onPreviewPdf,
+            shape = RoundedCornerShape(12.dp),
+            color = hc.gold.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, hc.goldBadgeBorder),
+            modifier = Modifier
+                .heightIn(min = 42.dp)
+                .testTag("${testTagPrefix}_preview_pdf")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Visibility, contentDescription = str.previewPdfBtn, tint = hc.gold, modifier = Modifier.size(16.dp))
+                Text(str.previewPdfBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = hc.gold, maxLines = 1)
+            }
+        }
+        Surface(
+            onClick = onPrint,
+            shape = RoundedCornerShape(12.dp),
+            color = hc.card,
+            border = BorderStroke(1.dp, hc.cardBorder),
+            modifier = Modifier
+                .heightIn(min = 42.dp)
+                .testTag("${testTagPrefix}_print")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Print, contentDescription = str.printPdfBtn, tint = hc.textPrimary, modifier = Modifier.size(16.dp))
+                Text(str.printPdfBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = hc.textPrimary, maxLines = 1)
+            }
+        }
+        Surface(
+            onClick = onSharePdf,
+            shape = RoundedCornerShape(12.dp),
+            color = hc.card,
+            border = BorderStroke(1.dp, hc.cardBorder),
+            modifier = Modifier
+                .heightIn(min = 42.dp)
+                .testTag("${testTagPrefix}_share_pdf")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.PictureAsPdf, contentDescription = str.sharePdfBtn, tint = hc.red, modifier = Modifier.size(16.dp))
+                Text(str.sharePdfBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = hc.textPrimary, maxLines = 1)
+            }
+        }
+        Surface(
+            onClick = onShareText,
+            shape = RoundedCornerShape(12.dp),
+            color = hc.card,
+            border = BorderStroke(1.dp, hc.cardBorder),
+            modifier = Modifier
+                .heightIn(min = 42.dp)
+                .testTag("${testTagPrefix}_share_text")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.TextSnippet, contentDescription = str.shareTextBtn, tint = hc.green, modifier = Modifier.size(16.dp))
+                Text(str.shareTextBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = hc.textPrimary, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+fun DoubleEntryAuditCard(
+    totalDebit: Double,
+    totalCredit: Double,
+    entryCount: Int,
+    isBalanced: Boolean,
+    currency: String,
+    modifier: Modifier = Modifier,
+    onPreviewReport: (() -> Unit)? = null,
+    onHideClick: (() -> Unit)? = null
+) {
+    val str = LocalAppStrings.current
+    val hc = HesabTheme.colors
+    val statusColor = if (isBalanced) hc.green else hc.red
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .let { if (onPreviewReport != null) it.clickable { onPreviewReport() } else it },
+        shape = RoundedCornerShape(14.dp),
+        color = hc.surfaceElevated,
+        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.VerifiedUser,
+                    contentDescription = str.doubleEntryTitle,
+                    tint = statusColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = "${str.doubleEntryTitle} ($entryCount)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = hc.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${str.debitColLabel}: ${FormatUtils.money(totalDebit, currency)} = ${str.creditColLabel}: ${FormatUtils.money(totalCredit, currency)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = statusColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isBalanced) {
+                    Surface(
+                        color = hc.green.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, hc.green.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "✓",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = hc.green,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                if (onHideClick != null) {
+                    IconButton(
+                        onClick = onHideClick,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("hide_trial_balance_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = str.hideTrialBalanceBtn,
+                            tint = hc.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+

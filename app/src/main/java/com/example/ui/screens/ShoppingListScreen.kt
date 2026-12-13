@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,12 +64,15 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.ShoppingItemEntity
+import com.example.data.util.DateFilterPreset
 import com.example.data.util.FormatUtils
 import com.example.data.util.LocalAppStrings
 import com.example.ui.HesabUiState
 import com.example.ui.components.BmSoftBrandText
+import com.example.ui.components.CompactDateSearchBar
 import com.example.ui.components.ConfirmDialog
 import com.example.ui.components.EmptyStateBox
+import com.example.ui.components.LedgerExportActionBar
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusBadgePill
 import com.example.ui.theme.HesabTheme
@@ -70,12 +81,21 @@ import com.example.ui.theme.HesabTheme
 @Composable
 fun ShoppingListScreen(
     uiState: HesabUiState,
+    searchExpanded: Boolean = false,
+    onDismissSearch: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onDatePresetChange: (DateFilterPreset, String) -> Unit = { _, _ -> },
+    onClearSearchAndDate: () -> Unit = {},
     onAddItem: (name: String, qty: String, estimatedPriceRaw: String) -> Unit,
     onToggleItem: (id: String, done: Boolean) -> Unit,
     onDeleteItem: (id: String) -> Unit,
     onTransferDoneToPurchase: () -> Unit,
     onClearDoneItems: () -> Unit,
-    onShareShoppingList: () -> Unit
+    onShareShoppingList: () -> Unit,
+    onPreviewReport: () -> Unit = {},
+    onPrintReport: () -> Unit = {},
+    onSharePdf: () -> Unit = {},
+    onShareText: () -> Unit = {}
 ) {
     val str = LocalAppStrings.current
     val hc = HesabTheme.colors
@@ -88,11 +108,30 @@ fun ShoppingListScreen(
     var showConfirmClearDone by remember { mutableStateOf(false) }
     var showSummaryMenu by remember { mutableStateOf(false) }
 
-    val pendingItems = remember(uiState.shoppingList) { uiState.shoppingList.filter { !it.done } }
-    val purchasedItems = remember(uiState.shoppingList) { uiState.shoppingList.filter { it.done } }
-    val doneCount = purchasedItems.size
-    val pendingEstimate = remember(pendingItems) {
-        FormatUtils.roundMoney(pendingItems.sumOf { it.estimatedPrice })
+    val sq = uiState.screenSearchQuery.trim().lowercase()
+    val preset = uiState.dateFilterPreset
+    val specificIso = uiState.specificDateIso
+    val allPendingItems = remember(uiState.shoppingList) { uiState.shoppingList.filter { !it.done } }
+    val allPurchasedItems = remember(uiState.shoppingList) { uiState.shoppingList.filter { it.done } }
+    val pendingItems = remember(allPendingItems, sq, preset, specificIso) {
+        allPendingItems.filter { item ->
+            val matchesQ = sq.isEmpty() || item.name.lowercase().contains(sq) || item.qty.lowercase().contains(sq)
+            val matchesD = preset == DateFilterPreset.ALL ||
+                FormatUtils.matchesDatePreset(item.createdAt.take(10), preset, specificIso)
+            matchesQ && matchesD
+        }
+    }
+    val purchasedItems = remember(allPurchasedItems, sq, preset, specificIso) {
+        allPurchasedItems.filter { item ->
+            val matchesQ = sq.isEmpty() || item.name.lowercase().contains(sq) || item.qty.lowercase().contains(sq)
+            val matchesD = preset == DateFilterPreset.ALL ||
+                FormatUtils.matchesDatePreset(item.createdAt.take(10), preset, specificIso)
+            matchesQ && matchesD
+        }
+    }
+    val doneCount = allPurchasedItems.size
+    val pendingEstimate = remember(allPendingItems) {
+        FormatUtils.roundMoney(allPendingItems.sumOf { it.estimatedPrice })
     }
     val totalEstimate = remember(uiState.shoppingList) {
         FormatUtils.roundMoney(uiState.shoppingList.sumOf { it.estimatedPrice })
@@ -108,6 +147,34 @@ fun ShoppingListScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "shopping_search_bar") {
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically(animationSpec = spring()) + fadeIn(),
+                exit = shrinkVertically(animationSpec = spring()) + fadeOut()
+            ) {
+                CompactDateSearchBar(
+                    query = uiState.screenSearchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    datePreset = uiState.dateFilterPreset,
+                    specificDateIso = uiState.specificDateIso,
+                    onPresetChange = onDatePresetChange,
+                    onClearAll = onClearSearchAndDate,
+                    placeholder = str.searchScreenHint,
+                    testTagPrefix = "shopping",
+                    onDismissSearch = onDismissSearch
+                )
+            }
+        }
+        item(key = "shopping_export_bar") {
+            LedgerExportActionBar(
+                onPreviewPdf = onPreviewReport,
+                onPrint = onPrintReport,
+                onSharePdf = onSharePdf,
+                onShareText = onShareText,
+                testTagPrefix = "shopping_export"
+            )
+        }
         item {
             SectionCard(
                 title = str.shoppingListTitle,
@@ -177,7 +244,7 @@ fun ShoppingListScreen(
 
                     OutlinedTextField(
                         value = estimatedPrice,
-                        onValueChange = { estimatedPrice = it },
+                        onValueChange = { estimatedPrice = it.filter { ch -> ch != '-' && ch != '−' } },
                         label = { Text(str.estimatedPriceLabel) },
                         placeholder = { Text("0") },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
@@ -256,7 +323,7 @@ fun ShoppingListScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "${str.pendingSectionLabel}: ${pendingItems.size} · ${str.purchasedSectionLabel}: $doneCount",
+                                    text = "${str.pendingSectionLabel}: ${allPendingItems.size} · ${str.purchasedSectionLabel}: $doneCount",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = hc.textPrimary
                                 )
@@ -333,6 +400,16 @@ fun ShoppingListScreen(
                 }
             }
         } else {
+            if (pendingItems.isEmpty() && purchasedItems.isEmpty() && sq.isNotEmpty()) {
+                item(key = "shopping_empty_search") {
+                    SectionCard {
+                        EmptyStateBox(
+                            icon = Icons.Rounded.Search,
+                            message = str.noSearchResults
+                        )
+                    }
+                }
+            }
             if (pendingItems.isNotEmpty()) {
                 item(key = "header_pending") {
                     Text(
@@ -356,7 +433,7 @@ fun ShoppingListScreen(
             if (purchasedItems.isNotEmpty()) {
                 item(key = "header_purchased") {
                     Text(
-                        text = "${str.purchasedSectionLabel} ($doneCount)",
+                        text = "${str.purchasedSectionLabel} (${purchasedItems.size})",
                         style = MaterialTheme.typography.labelLarge,
                         color = hc.green,
                         fontWeight = FontWeight.Bold,

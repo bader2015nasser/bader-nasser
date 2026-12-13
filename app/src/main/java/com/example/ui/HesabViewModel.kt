@@ -25,13 +25,21 @@ import com.example.data.local.ShopEntity
 import com.example.data.local.ShopPaymentAgg
 import com.example.data.local.ShopPurchaseAgg
 import com.example.data.local.ShoppingItemEntity
+import com.example.data.local.UnifiedOperationRow
 import com.example.data.repository.HesabRepository
 import com.example.data.repository.PrepareRestoreResult
+import android.app.PendingIntent
+import android.content.Intent
 import com.example.data.util.AppStrings
+import com.example.data.util.DateFilterPreset
+import com.example.data.util.DriveAuthState
+import com.example.data.util.DriveBackupFile
 import com.example.data.util.FormatUtils
+import com.example.data.util.GoogleDriveBackupClient
 import com.example.data.util.ParsedBackupData
 import com.example.data.util.SecurityUtils
 import com.example.data.util.StatementShareUtils
+import com.example.data.util.TrialBalanceReport
 import com.example.data.util.stringsForLanguage
 import com.example.worker.HesabReminderWorker
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +76,47 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class AppSection {
-    DASHBOARD, SHOPS, TRANSACTIONS, SHOPPING_LIST, PERSONAL_DEBTS, REPORTS, ANALYTICS, BACKUP, SETTINGS, ABOUT
+    DASHBOARD,
+    SHOPS,
+    OPERATIONS,
+    CREDIT_PURCHASES,
+    PAYMENTS_LOG,
+    EXPENSES_LOG,
+    TRANSACTIONS,
+    SHOPPING_LIST,
+    PERSONAL_DEBTS,
+    DEBTS_OWED_TO_ME,
+    DEBTS_OWED_BY_ME,
+    REPORTS,
+    ANALYTICS,
+    BACKUP,
+    SETTINGS,
+    ABOUT
+}
+
+enum class DashboardTile(val canHide: Boolean = true) {
+    NEW_PURCHASE,
+    NEW_PAYMENT,
+    NEW_EXPENSE,
+    NEW_DEBT,
+    SHOPS,
+    OPERATIONS,
+    CREDIT_PURCHASES,
+    PAYMENTS_LOG,
+    EXPENSES_LOG,
+    PERSONAL_DEBTS,
+    DEBTS_OWED_TO_ME,
+    DEBTS_OWED_BY_ME,
+    REPORTS,
+    SHOPPING_LIST,
+    ANALYTICS,
+    BACKUP,
+    SETTINGS(canHide = false),
+    ABOUT
+}
+
+enum class QuickEntryKind {
+    PURCHASE, PAYMENT, EXPENSE, DEBT, SHOP
 }
 
 enum class TransactionTab {
@@ -223,8 +271,15 @@ data class ReportCalculation(
 data class HesabUiState(
     val currentSection: AppSection = AppSection.DASHBOARD,
     val transactionTab: TransactionTab = TransactionTab.PURCHASES,
+    val quickEntryKind: QuickEntryKind? = null,
+    val screenSearchQuery: String = "",
+    val dateFilterPreset: DateFilterPreset = DateFilterPreset.ALL,
+    val specificDateIso: String = "",
     val shops: List<ShopEntity> = emptyList(),
     val shopBalances: List<ShopBalance> = emptyList(),
+    val pagedOperations: List<UnifiedOperationRow> = emptyList(),
+    val operationsFilteredCount: Int = 0,
+    val totalOperationsCount: Int = 0,
     val pagedPurchases: List<PurchaseEntity> = emptyList(),
     val purchasesFilteredCount: Int = 0,
     val purchasesFilteredTotal: Double = 0.0,
@@ -306,6 +361,8 @@ data class HesabUiState(
     val viewingPdfPreview: PdfPreviewPayload? = null,
     val pendingRestore: ParsedBackupData? = null,
     val pendingEncryptedRestoreFilePath: String? = null,
+    val driveBackups: List<DriveBackupFile> = emptyList(),
+    val isDriveBusy: Boolean = false,
     val monthlyTrends: List<MonthlyTrendPoint> = emptyList(),
     val monthExpenseBreakdown: List<ExpenseCategoryBreakdown> = emptyList(),
     val allTimeTotalPurchases: Double = 0.0,
@@ -327,7 +384,8 @@ data class HesabUiState(
         rows = emptyList(),
         expenseBreakdown = emptyList(),
         statement = null
-    )
+    ),
+    val trialBalance: TrialBalanceReport = TrialBalanceReport()
 )
 
 sealed interface UiEvent {
@@ -347,6 +405,8 @@ sealed interface UiEvent {
         val subject: String,
         val bodyText: String
     ) : UiEvent
+    data class RequestDriveConsent(val pendingIntent: PendingIntent) : UiEvent
+    data object RequestGoogleAccountPicker : UiEvent
 }
 
 data class PdfPreviewPayload(
@@ -358,6 +418,7 @@ data class PdfPreviewPayload(
 private data class TransientUiState(
     val currentSection: AppSection = AppSection.DASHBOARD,
     val transactionTab: TransactionTab = TransactionTab.PURCHASES,
+    val quickEntryKind: QuickEntryKind? = null,
     val isLocked: Boolean = false,
     val initialLockChecked: Boolean = false,
     val failedPinAttempts: Int = 0,
@@ -388,7 +449,9 @@ private data class TransientUiState(
     val viewingReceipt: Pair<ReceiptEntity, Pair<String, String>>? = null,
     val viewingPdfPreview: PdfPreviewPayload? = null,
     val pendingRestore: ParsedBackupData? = null,
-    val pendingEncryptedRestoreFilePath: String? = null
+    val pendingEncryptedRestoreFilePath: String? = null,
+    val driveBackups: List<DriveBackupFile> = emptyList(),
+    val isDriveBusy: Boolean = false
 )
 
 private data class PersonalDebtBundle(
@@ -510,10 +573,23 @@ private data class ExpensesPageState(
     val categoryFilter: String
 )
 
+private data class OperationsPageState(
+    val list: List<UnifiedOperationRow>,
+    val filteredCount: Int
+)
+
+private data class FilterMetaState(
+    val query: String,
+    val datePreset: DateFilterPreset,
+    val specificDateIso: String
+)
+
 private data class TransactionsPagesBundle(
     val purchases: PurchasesPageState,
     val payments: PaymentsPageState,
-    val expenses: ExpensesPageState
+    val expenses: ExpensesPageState,
+    val operations: OperationsPageState,
+    val filterMeta: FilterMetaState
 )
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -524,6 +600,11 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     private val reportCriteria = MutableStateFlow(ReportFilterCriteria())
     private val _events = MutableSharedFlow<UiEvent>()
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
+
+    private val screenSearchInput = MutableStateFlow("")
+    private val dateFilterPresetInput = MutableStateFlow(DateFilterPreset.ALL)
+    private val specificDateIsoInput = MutableStateFlow("")
+    private val operationsLimitInput = MutableStateFlow(60)
 
     private val purchasesQueryInput = MutableStateFlow("")
     private val purchasesModeInput = MutableStateFlow("ALL")
@@ -540,6 +621,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     private val expensesLimitInput = MutableStateFlow(50)
 
     private var cooldownJob: Job? = null
+    private var pendingDriveAction: (suspend (String) -> Unit)? = null
 
     private val currentMonthPrefix: String
     private val sixMonthsMinDate: String
@@ -556,12 +638,21 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
             val s = repository.settingsStore.getOnce()
             HesabReminderWorker.syncSchedule(
                 getApplication(),
-                s.dueNotificationsEnabled || s.autoDailyBackupEnabled
+                s.dueNotificationsEnabled || s.autoDailyBackupEnabled || s.googleDriveBackupEnabled
             )
             if (s.autoDailyBackupEnabled && (s.lastAutoBackupDate.isBlank() || s.lastAutoBackupDate < today)) {
                 launch(Dispatchers.IO) {
                     if (repository.hasAnyRecordsOnce()) {
                         runCatching { repository.createAutoDailyBackupAndPruneOlder() }
+                    }
+                }
+            }
+            if (s.googleDriveBackupEnabled && s.googleDriveEmail.isNotBlank() &&
+                (s.lastDriveBackupDate.isBlank() || s.lastDriveBackupDate < today)
+            ) {
+                launch(Dispatchers.IO) {
+                    if (repository.hasAnyRecordsOnce()) {
+                        runCatching { repository.performDailyGoogleDriveBackupIfDue(forceTodayCheck = true) }
                     }
                 }
             }
@@ -646,23 +737,70 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         buildDashboardSummary(shopSum, totals, monthStats, recentRaw, meta)
     }.flowOn(Dispatchers.Default)
 
+    private val filterMetaFlow = combine(
+        screenSearchInput,
+        dateFilterPresetInput,
+        specificDateIsoInput
+    ) { q, preset, specific ->
+        FilterMetaState(q, preset, specific)
+    }
+
+    private val dateRangeFlow = combine(
+        dateFilterPresetInput,
+        specificDateIsoInput
+    ) { preset, specific ->
+        FormatUtils.resolveDateRange(preset, specific)
+    }
+
+    private val operationsPageFlow = combine(
+        screenSearchInput.debounce(180).distinctUntilChanged(),
+        dateRangeFlow,
+        operationsLimitInput
+    ) { q, (fromDate, toDate), limit ->
+        Triple(q, fromDate to toDate, limit)
+    }.flatMapLatest { (q, range, limit) ->
+        combine(
+            repository.observeAllOperations(q, range.first, range.second, limit),
+            repository.observeAllOperationsCount(q, range.first, range.second)
+        ) { list, count ->
+            OperationsPageState(list, count)
+        }
+    }
+
+    private val creditOnlySectionFlow = transient
+        .map { it.currentSection == AppSection.CREDIT_PURCHASES }
+        .distinctUntilChanged()
+
     private val purchasesPageFlow = combine(
         combine(
-            purchasesQueryInput.debounce(180).distinctUntilChanged(),
-            purchasesModeInput,
+            combine(
+                purchasesQueryInput,
+                screenSearchInput
+            ) { legacyQ, globalQ -> globalQ.ifBlank { legacyQ } }.debounce(180).distinctUntilChanged(),
+            combine(
+                purchasesModeInput,
+                creditOnlySectionFlow
+            ) { mode, isCreditSection -> if (isCreditSection) "CREDIT" else mode },
             purchasesShopFilterInput,
-            purchasesLimitInput
-        ) { q, mode, shopId, limit -> Quad(q, mode, shopId, limit) }.flatMapLatest { (q, mode, shopId, limit) ->
-            val monthPref = if (mode == "MONTH") "${FormatUtils.todayISO().take(7)}%" else ""
+            combine(dateRangeFlow, purchasesLimitInput) { range, limit -> range to limit }
+        ) { q, mode, shopId, (range, limit) ->
+            Pair(Quad(q, mode, shopId, limit), range)
+        }.flatMapLatest { (quad, range) ->
+            val (q, mode, shopId, limit) = quad
+            val (fromDate, toDate) = if (mode == "MONTH") {
+                FormatUtils.resolveDateRange(DateFilterPreset.MONTH, "")
+            } else {
+                range
+            }
             val creditOnly = mode == "CREDIT"
             val withRcpt = mode == "RECEIPT"
             combine(
-                repository.observeFilteredPurchases(q, creditOnly, withRcpt, monthPref, shopId, limit),
-                repository.observeFilteredPurchasesSummary(q, creditOnly, withRcpt, monthPref, shopId)
+                repository.observeFilteredPurchases(q, creditOnly, withRcpt, fromDate, toDate, shopId, limit),
+                repository.observeFilteredPurchasesSummary(q, creditOnly, withRcpt, fromDate, toDate, shopId)
             ) { list, summary -> list to summary }
         },
-        purchasesQueryInput,
-        purchasesModeInput,
+        combine(purchasesQueryInput, screenSearchInput) { lq, gq -> gq.ifBlank { lq } },
+        combine(purchasesModeInput, creditOnlySectionFlow) { mode, isCredit -> if (isCredit) "CREDIT" else mode },
         purchasesShopFilterInput
     ) { (list, summary), rawQ, mode, shopId ->
         PurchasesPageState(list, summary, rawQ, mode, shopId)
@@ -670,18 +808,26 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
 
     private val paymentsPageFlow = combine(
         combine(
-            paymentsQueryInput.debounce(180).distinctUntilChanged(),
+            combine(
+                paymentsQueryInput,
+                screenSearchInput
+            ) { legacyQ, globalQ -> globalQ.ifBlank { legacyQ } }.debounce(180).distinctUntilChanged(),
             paymentsModeInput,
+            dateRangeFlow,
             paymentsLimitInput
-        ) { q, mode, limit -> Triple(q, mode, limit) }.flatMapLatest { (q, mode, limit) ->
-            val monthPref = if (mode == "MONTH") "${FormatUtils.todayISO().take(7)}%" else ""
+        ) { q, mode, range, limit -> Quad(q, mode, range, limit) }.flatMapLatest { (q, mode, range, limit) ->
+            val (fromDate, toDate) = if (mode == "MONTH") {
+                FormatUtils.resolveDateRange(DateFilterPreset.MONTH, "")
+            } else {
+                range
+            }
             val withRcpt = mode == "RECEIPT"
             combine(
-                repository.observeFilteredPayments(q, withRcpt, monthPref, limit),
-                repository.observeFilteredPaymentsSummary(q, withRcpt, monthPref)
+                repository.observeFilteredPayments(q, withRcpt, fromDate, toDate, limit),
+                repository.observeFilteredPaymentsSummary(q, withRcpt, fromDate, toDate)
             ) { list, summary -> list to summary }
         },
-        paymentsQueryInput,
+        combine(paymentsQueryInput, screenSearchInput) { lq, gq -> gq.ifBlank { lq } },
         paymentsModeInput
     ) { (list, summary), rawQ, mode ->
         PaymentsPageState(list, summary, rawQ, mode)
@@ -689,19 +835,29 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
 
     private val expensesPageFlow = combine(
         combine(
-            expensesQueryInput.debounce(180).distinctUntilChanged(),
+            combine(
+                expensesQueryInput,
+                screenSearchInput
+            ) { legacyQ, globalQ -> globalQ.ifBlank { legacyQ } }.debounce(180).distinctUntilChanged(),
             expensesModeInput,
             expensesCategoryInput,
-            expensesLimitInput
-        ) { q, mode, cat, limit -> Quad(q, mode, cat, limit) }.flatMapLatest { (q, mode, cat, limit) ->
-            val monthPref = if (mode == "MONTH") "${FormatUtils.todayISO().take(7)}%" else ""
+            combine(dateRangeFlow, expensesLimitInput) { range, limit -> range to limit }
+        ) { q, mode, cat, (range, limit) ->
+            Pair(Quad(q, mode, cat, limit), range)
+        }.flatMapLatest { (quad, range) ->
+            val (q, mode, cat, limit) = quad
+            val (fromDate, toDate) = if (mode == "MONTH") {
+                FormatUtils.resolveDateRange(DateFilterPreset.MONTH, "")
+            } else {
+                range
+            }
             val withRcpt = mode == "RECEIPT"
             combine(
-                repository.observeFilteredExpenses(q, withRcpt, monthPref, cat, limit),
-                repository.observeFilteredExpensesSummary(q, withRcpt, monthPref, cat)
+                repository.observeFilteredExpenses(q, withRcpt, fromDate, toDate, cat, limit),
+                repository.observeFilteredExpensesSummary(q, withRcpt, fromDate, toDate, cat)
             ) { list, summary -> list to summary }
         },
-        expensesQueryInput,
+        combine(expensesQueryInput, screenSearchInput) { lq, gq -> gq.ifBlank { lq } },
         expensesModeInput,
         expensesCategoryInput
     ) { (list, summary), rawQ, mode, cat ->
@@ -711,9 +867,11 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     private val transactionsPagesFlow = combine(
         purchasesPageFlow,
         paymentsPageFlow,
-        expensesPageFlow
-    ) { purPage, payPage, expPage ->
-        TransactionsPagesBundle(purPage, payPage, expPage)
+        expensesPageFlow,
+        operationsPageFlow,
+        filterMetaFlow
+    ) { purPage, payPage, expPage, opsPage, filterMeta ->
+        TransactionsPagesBundle(purPage, payPage, expPage, opsPage, filterMeta)
     }
 
     private val personalDebtsSummaryFlow = combine(
@@ -728,7 +886,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         val summaries = debts.map { debt ->
             val debtPays = paymentsByDebt[debt.id] ?: emptyList()
             val settled = FormatUtils.roundMoney(debtPays.sumOf { it.amount })
-            val rem = FormatUtils.roundMoney((debt.amount - settled).coerceAtLeast(0.0))
+            val rem = FormatUtils.roundMoney(debt.amount - settled)
             if (debt.direction == DebtDirection.OWED_TO_ME) {
                 owedToMeTotal += debt.amount
                 owedToMeRem += rem
@@ -807,8 +965,16 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private val transientWithHistoryFlow = combine(transient, shopFocusedHistoryFlow) { tr, hist ->
-        tr to hist
+    private val trialBalanceFlow = combine(
+        repository.shopsFlow,
+        globalTotalsFlow,
+        personalDebtsSummaryFlow
+    ) { _, _, _ -> Unit }
+        .mapLatest { repository.buildCurrentTrialBalance() }
+        .flowOn(Dispatchers.IO)
+
+    private val transientWithHistoryFlow = combine(transient, shopFocusedHistoryFlow, trialBalanceFlow) { tr, hist, tb ->
+        Triple(tr, hist, tb)
     }
 
     val uiState: StateFlow<HesabUiState> = combine(
@@ -817,12 +983,19 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         reportStateFlow,
         personalDebtsSummaryFlow,
         transientWithHistoryFlow
-    ) { dash, txPages, (repCriteria, repCalc), personalBundle, (tr, hist) ->
+    ) { dash, txPages, (repCriteria, repCalc), personalBundle, (tr, hist, trialBal) ->
         HesabUiState(
             currentSection = tr.currentSection,
             transactionTab = tr.transactionTab,
+            quickEntryKind = tr.quickEntryKind,
+            screenSearchQuery = txPages.filterMeta.query,
+            dateFilterPreset = txPages.filterMeta.datePreset,
+            specificDateIso = txPages.filterMeta.specificDateIso,
             shops = dash.shops,
             shopBalances = dash.shopBalances,
+            pagedOperations = txPages.operations.list,
+            operationsFilteredCount = txPages.operations.filteredCount,
+            totalOperationsCount = dash.totalPurchasesCount + dash.totalPaymentsCount + dash.totalExpensesCount,
             pagedPurchases = txPages.purchases.list,
             purchasesFilteredCount = txPages.purchases.summary.count,
             purchasesFilteredTotal = FormatUtils.roundMoney(txPages.purchases.summary.totalAmount),
@@ -904,6 +1077,8 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
             viewingPdfPreview = tr.viewingPdfPreview,
             pendingRestore = tr.pendingRestore,
             pendingEncryptedRestoreFilePath = tr.pendingEncryptedRestoreFilePath,
+            driveBackups = tr.driveBackups,
+            isDriveBusy = tr.isDriveBusy,
             monthlyTrends = dash.monthlyTrends,
             monthExpenseBreakdown = dash.monthExpenseBreakdown,
             allTimeTotalPurchases = dash.allTimeTotalPurchases,
@@ -915,7 +1090,8 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
             reportShopId = repCriteria.reportShopId,
             reportExpenseCategory = repCriteria.reportExpenseCategory,
             reportDebtDirection = repCriteria.reportDebtDirection,
-            reportCalculation = repCalc
+            reportCalculation = repCalc,
+            trialBalance = trialBal
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1252,27 +1428,166 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setScreenSearchQuery(query: String) {
+        screenSearchInput.value = query
+        operationsLimitInput.value = 60
+        purchasesLimitInput.value = 50
+        paymentsLimitInput.value = 50
+        expensesLimitInput.value = 50
+    }
+
+    fun setDateFilterPreset(preset: DateFilterPreset, specificIso: String = "") {
+        dateFilterPresetInput.value = preset
+        specificDateIsoInput.value = if (
+            preset == DateFilterPreset.SPECIFIC_DATE || preset == DateFilterPreset.CUSTOM_RANGE
+        ) specificIso else ""
+        operationsLimitInput.value = 60
+        purchasesLimitInput.value = 50
+        paymentsLimitInput.value = 50
+        expensesLimitInput.value = 50
+        if (transient.value.currentSection == AppSection.REPORTS) {
+            val (from, to) = FormatUtils.resolveDateRange(preset, specificIso)
+            reportCriteria.update {
+                it.copy(
+                    reportFrom = from,
+                    reportTo = to,
+                    rowsLimit = 80,
+                    statementLimit = 80
+                )
+            }
+        }
+    }
+
+    fun clearScreenSearchAndDate() {
+        screenSearchInput.value = ""
+        dateFilterPresetInput.value = DateFilterPreset.ALL
+        specificDateIsoInput.value = ""
+        operationsLimitInput.value = 60
+        purchasesLimitInput.value = 50
+        paymentsLimitInput.value = 50
+        expensesLimitInput.value = 50
+        if (transient.value.currentSection == AppSection.REPORTS) {
+            reportCriteria.update {
+                it.copy(
+                    reportFrom = "",
+                    reportTo = "",
+                    rowsLimit = 80,
+                    statementLimit = 80
+                )
+            }
+        }
+    }
+
+    fun loadMoreOperations() {
+        val state = uiState.value
+        if (state.pagedOperations.size < state.operationsFilteredCount) {
+            operationsLimitInput.update { it + 60 }
+        }
+    }
+
+    fun openQuickEntryDialog(kind: QuickEntryKind) {
+        when (kind) {
+            QuickEntryKind.PURCHASE -> clearDraftReceipt(ReceiptKind.PURCHASE)
+            QuickEntryKind.PAYMENT -> clearDraftReceipt(ReceiptKind.PAYMENT)
+            QuickEntryKind.EXPENSE -> clearDraftReceipt(ReceiptKind.EXPENSE)
+            QuickEntryKind.DEBT -> clearDraftReceipt(ReceiptKind.PERSONAL_DEBT)
+            QuickEntryKind.SHOP -> Unit
+        }
+        transient.update {
+            it.copy(
+                quickEntryKind = kind,
+                activePurchaseShopId = if (kind == QuickEntryKind.PURCHASE) null else it.activePurchaseShopId,
+                prefilledPurchaseShopId = if (kind == QuickEntryKind.PURCHASE) null else it.prefilledPurchaseShopId,
+                activePaymentShopId = if (kind == QuickEntryKind.PAYMENT) null else it.activePaymentShopId,
+                prefilledPayShopId = if (kind == QuickEntryKind.PAYMENT) null else it.prefilledPayShopId,
+                editingPurchase = null,
+                editingPayment = null,
+                editingExpense = null,
+                editingShop = null,
+                editingPersonalDebt = null
+            )
+        }
+    }
+
+    fun closeQuickEntryDialog() {
+        transient.update { it.copy(quickEntryKind = null) }
+    }
+
+    fun startEditOperationByKind(kind: String, entityId: String) {
+        viewModelScope.launch {
+            when (kind) {
+                "PURCHASE" -> repository.getPurchaseById(entityId)?.let { startEditPurchase(it) }
+                "PAYMENT" -> repository.getPaymentById(entityId)?.let { startEditPayment(it) }
+                "EXPENSE" -> repository.getExpenseById(entityId)?.let { startEditExpense(it) }
+            }
+        }
+    }
+
+    fun deleteOperationByKind(kind: String, entityId: String) {
+        viewModelScope.launch {
+            when (kind) {
+                "PURCHASE" -> repository.getPurchaseById(entityId)?.let { deletePurchase(it) }
+                "PAYMENT" -> repository.getPaymentById(entityId)?.let { deletePayment(it) }
+                "EXPENSE" -> repository.getExpenseById(entityId)?.let { deleteExpense(it) }
+            }
+        }
+    }
+
+    fun payPurchaseById(entityId: String) {
+        viewModelScope.launch {
+            val purchase = repository.getPurchaseById(entityId) ?: return@launch
+            openQuickPay(purchase.shopId)
+        }
+    }
+
     fun navigateTo(section: AppSection) {
-        val normalized = if (section == AppSection.SHOPS) AppSection.TRANSACTIONS else section
+        val normalized = if (section == AppSection.TRANSACTIONS) AppSection.OPERATIONS else section
+        val tileKey = when (normalized) {
+            AppSection.SHOPS -> DashboardTile.SHOPS.name
+            AppSection.OPERATIONS -> DashboardTile.OPERATIONS.name
+            AppSection.CREDIT_PURCHASES -> DashboardTile.CREDIT_PURCHASES.name
+            AppSection.PAYMENTS_LOG -> DashboardTile.PAYMENTS_LOG.name
+            AppSection.EXPENSES_LOG -> DashboardTile.EXPENSES_LOG.name
+            AppSection.PERSONAL_DEBTS -> DashboardTile.PERSONAL_DEBTS.name
+            AppSection.DEBTS_OWED_TO_ME -> DashboardTile.DEBTS_OWED_TO_ME.name
+            AppSection.DEBTS_OWED_BY_ME -> DashboardTile.DEBTS_OWED_BY_ME.name
+            AppSection.REPORTS -> DashboardTile.REPORTS.name
+            AppSection.SHOPPING_LIST -> DashboardTile.SHOPPING_LIST.name
+            AppSection.ANALYTICS -> DashboardTile.ANALYTICS.name
+            AppSection.BACKUP -> DashboardTile.BACKUP.name
+            AppSection.ABOUT -> DashboardTile.ABOUT.name
+            else -> ""
+        }
         val target = if (
             normalized != AppSection.DASHBOARD &&
             normalized != AppSection.SETTINGS &&
-            normalized.name in uiState.value.settings.hiddenSections
+            (normalized.name in uiState.value.settings.hiddenSections ||
+                (tileKey.isNotEmpty() && tileKey in uiState.value.settings.hiddenSections))
         ) {
             AppSection.DASHBOARD
         } else {
             normalized
         }
-        if (target == AppSection.REPORTS && !uiState.value.settings.showExtraReportDetails) {
+        screenSearchInput.value = ""
+        dateFilterPresetInput.value = DateFilterPreset.ALL
+        specificDateIsoInput.value = ""
+        if (target == AppSection.REPORTS) {
             val state = uiState.value
             val currentShopId = reportCriteria.value.reportShopId
             val validShopId = currentShopId.takeIf { id -> id.isNotBlank() && state.shops.any { it.id == id } }
                 ?: state.shopBalances.firstOrNull()?.shop?.id.orEmpty()
+            val (from, to) = if (dateFilterPresetInput.value != DateFilterPreset.ALL) {
+                FormatUtils.resolveDateRange(dateFilterPresetInput.value, specificDateIsoInput.value)
+            } else {
+                reportCriteria.value.reportFrom to reportCriteria.value.reportTo
+            }
             reportCriteria.update {
                 val keepType = if (it.reportType == ReportType.PERSONAL_DEBTS) ReportType.PERSONAL_DEBTS else ReportType.ALL
                 it.copy(
                     reportType = keepType,
-                    reportExpenseCategory = "",
+                    reportFrom = from,
+                    reportTo = to,
+                    reportExpenseCategory = if (!state.settings.showExtraReportDetails) "" else it.reportExpenseCategory,
                     reportShopId = validShopId
                 )
             }
@@ -1280,9 +1595,22 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         transient.update {
             it.copy(
                 currentSection = target,
-                activePurchaseShopId = if (target == AppSection.TRANSACTIONS) null else it.activePurchaseShopId,
-                activePaymentShopId = if (target == AppSection.TRANSACTIONS) null else it.activePaymentShopId
+                quickEntryKind = null,
+                activePurchaseShopId = if (target == AppSection.OPERATIONS || target == AppSection.CREDIT_PURCHASES) null else it.activePurchaseShopId,
+                activePaymentShopId = if (target == AppSection.PAYMENTS_LOG) null else it.activePaymentShopId
             )
+        }
+        if (target == AppSection.BACKUP) {
+            val email = uiState.value.settings.googleDriveEmail
+            if (email.isNotBlank() && transient.value.driveBackups.isEmpty() && !transient.value.isDriveBusy) {
+                viewModelScope.launch {
+                    val token = GoogleDriveBackupClient.getSilentAccessToken(getApplication(), email)
+                    if (!token.isNullOrBlank()) {
+                        runCatching { repository.listGoogleDriveBackups(token) }
+                            .onSuccess { files -> transient.update { it.copy(driveBackups = files) } }
+                    }
+                }
+            }
         }
     }
 
@@ -1315,11 +1643,12 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openPurchaseForShop(shopId: String, showHistoryFirst: Boolean = false) {
+        clearDraftReceipt(ReceiptKind.PURCHASE)
         transient.update {
             it.copy(
-                currentSection = AppSection.TRANSACTIONS,
-                transactionTab = TransactionTab.PURCHASES,
+                quickEntryKind = QuickEntryKind.PURCHASE,
                 activePurchaseShopId = shopId,
+                prefilledPurchaseShopId = shopId,
                 editingPurchase = null,
                 purchaseInnerHistoryTick = if (showHistoryFirst) System.nanoTime() else it.purchaseInnerHistoryTick
             )
@@ -1329,9 +1658,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     fun openAddShop() {
         transient.update {
             it.copy(
-                currentSection = AppSection.TRANSACTIONS,
-                activePurchaseShopId = null,
-                activePaymentShopId = null,
+                quickEntryKind = QuickEntryKind.SHOP,
                 editingShop = null,
                 openAddShopTick = System.nanoTime()
             )
@@ -1339,15 +1666,12 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openQuickTransaction(tab: TransactionTab) {
-        transient.update {
-            it.copy(
-                currentSection = AppSection.TRANSACTIONS,
-                transactionTab = tab,
-                activePurchaseShopId = if (tab == TransactionTab.PURCHASES) null else it.activePurchaseShopId,
-                activePaymentShopId = if (tab == TransactionTab.PAYMENTS) null else it.activePaymentShopId,
-                openQuickTxTick = System.nanoTime()
-            )
+        val kind = when (tab) {
+            TransactionTab.PURCHASES -> QuickEntryKind.PURCHASE
+            TransactionTab.PAYMENTS -> QuickEntryKind.PAYMENT
+            TransactionTab.EXPENSES -> QuickEntryKind.EXPENSE
         }
+        openQuickEntryDialog(kind)
     }
 
     fun openShopStatement(shopId: String) {
@@ -1359,14 +1683,14 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
                 statementLimit = 80
             )
         }
-        transient.update { it.copy(currentSection = AppSection.REPORTS) }
+        transient.update { it.copy(currentSection = AppSection.REPORTS, quickEntryKind = null) }
     }
 
     fun openQuickPay(shopId: String) {
+        clearDraftReceipt(ReceiptKind.PAYMENT)
         transient.update {
             it.copy(
-                currentSection = AppSection.TRANSACTIONS,
-                transactionTab = TransactionTab.PAYMENTS,
+                quickEntryKind = QuickEntryKind.PAYMENT,
                 activePaymentShopId = shopId,
                 prefilledPayShopId = shopId,
                 editingPayment = null
@@ -1386,18 +1710,16 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         }
         val estimatedTotal = FormatUtils.roundMoney(checked.sumOf { it.estimatedPrice })
         val prefillAmt = if (estimatedTotal > 0.0) FormatUtils.formatInputNumber(estimatedTotal) else null
-        val str = currentStrings()
+        clearDraftReceipt(ReceiptKind.PURCHASE)
         transient.update {
             it.copy(
-                currentSection = AppSection.TRANSACTIONS,
-                transactionTab = TransactionTab.PURCHASES,
+                quickEntryKind = QuickEntryKind.PURCHASE,
                 activePurchaseShopId = null,
                 prefilledPurchaseDesc = desc,
                 prefilledPurchaseAmount = prefillAmt,
                 editingPurchase = null
             )
         }
-        emitToast(str.toastSaved)
     }
 
     fun consumePrefilledPurchaseDesc() {
@@ -1421,8 +1743,10 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun repeatPurchase(purchase: PurchaseEntity) {
+        clearDraftReceipt(ReceiptKind.PURCHASE)
         transient.update {
             it.copy(
+                quickEntryKind = QuickEntryKind.PURCHASE,
                 editingPurchase = null,
                 activePurchaseShopId = purchase.shopId,
                 prefilledPurchaseShopId = purchase.shopId,
@@ -1430,19 +1754,19 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
                 prefilledPurchaseAmount = FormatUtils.formatInputNumber(purchase.amount)
             )
         }
-        emitToast(currentStrings().toastUpdated)
     }
 
     fun repeatExpense(expense: ExpenseEntity) {
+        clearDraftReceipt(ReceiptKind.EXPENSE)
         transient.update {
             it.copy(
+                quickEntryKind = QuickEntryKind.EXPENSE,
                 editingExpense = null,
                 prefilledExpenseCategory = expense.category,
                 prefilledExpenseDesc = expense.description,
                 prefilledExpenseAmount = FormatUtils.formatInputNumber(expense.amount)
             )
         }
-        emitToast(currentStrings().toastUpdated)
     }
 
     fun shareShoppingListText() {
@@ -1473,14 +1797,14 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     ): Boolean {
         val str = currentStrings()
         val cleanTitle = SecurityUtils.sanitizeText(title, 120)
-        val parsedAmt = FormatUtils.parseLocalizedNumber(amountRaw)
-        val parsedDay = (FormatUtils.parseLocalizedNumber(dayRaw)?.toInt() ?: 1).coerceIn(1, 31)
+        val parsedAmt = FormatUtils.parseStrictPositiveNumber(amountRaw)
+        val parsedDay = (FormatUtils.parseStrictPositiveNumber(dayRaw)?.toInt() ?: 1).coerceIn(1, 31)
         if (cleanTitle.isEmpty()) {
             emitToast(str.billTitleRequired, true)
             return false
         }
         if (parsedAmt == null || parsedAmt <= 0.0) {
-            emitToast(str.amountRequired, true)
+            emitToast(str.negativeAmountRejected, true)
             return false
         }
         val existing = editingId?.let { id -> uiState.value.recurringExpenses.find { it.id == id } }
@@ -1535,10 +1859,10 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     // Category Budgets
     fun saveCategoryBudget(category: String, limitRaw: String): Boolean {
         val str = currentStrings()
-        val parsedLimit = FormatUtils.parseLocalizedNumber(limitRaw)
+        val parsedLimit = FormatUtils.parseStrictPositiveNumber(limitRaw)
         if (category.isBlank()) return false
         if (parsedLimit == null || parsedLimit <= 0.0) {
-            emitToast(str.categoryLimitLabel, true)
+            emitToast(str.negativeAmountRejected, true)
             return false
         }
         viewModelScope.launch {
@@ -1589,9 +1913,9 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
             emitToast(str.shopNameRequired, true)
             return false
         }
-        val parsedOpening = if (openingBalanceRaw.isBlank()) 0.0 else FormatUtils.parseLocalizedNumber(openingBalanceRaw)
+        val parsedOpening = if (openingBalanceRaw.isBlank()) 0.0 else FormatUtils.parseStrictNonNegativeNumber(openingBalanceRaw)
         if (parsedOpening == null || parsedOpening < 0.0) {
-            emitToast(str.openingBalanceLabel, true)
+            emitToast(str.negativeAmountRejected, true)
             return false
         }
         val editing = transient.value.editingShop
@@ -1653,10 +1977,14 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     ): Boolean {
         val str = currentStrings()
         val cleanDesc = SecurityUtils.sanitizeText(description, 300)
-        val parsedAmt = FormatUtils.parseLocalizedNumber(amountRaw)
-        val parsedPaid = if (paidRaw.isBlank()) 0.0 else FormatUtils.parseLocalizedNumber(paidRaw)
+        val parsedAmt = FormatUtils.parseStrictPositiveNumber(amountRaw)
+        val parsedPaid = if (paidRaw.isBlank()) 0.0 else FormatUtils.parseStrictNonNegativeNumber(paidRaw)
         if (shopId.isBlank()) {
             emitToast(str.addShopFirstPlaceholder, true)
+            return false
+        }
+        if (!FormatUtils.isISODate(date)) {
+            emitToast(str.invalidDateRequired, true)
             return false
         }
         if (cleanDesc.isEmpty()) {
@@ -1664,11 +1992,11 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
         if (parsedAmt == null || parsedAmt <= 0.0) {
-            emitToast(str.invoiceTotalRequired, true)
+            emitToast(str.negativeAmountRejected, true)
             return false
         }
         if (parsedPaid == null || parsedPaid < 0.0) {
-            emitToast(str.paidCashLabel, true)
+            emitToast(str.negativeAmountRejected, true)
             return false
         }
         val cleanAmt = SecurityUtils.sanitizeNumber(parsedAmt, 0.01)
@@ -1681,7 +2009,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
                 PurchaseEntity(
                     id = editing?.id ?: SecurityUtils.uid("pur"),
                     shopId = shopId,
-                    date = if (FormatUtils.isISODate(date)) date else FormatUtils.todayISO(),
+                    date = date.trim(),
                     description = cleanDesc,
                     amount = cleanAmt,
                     paid = cleanPaid,
@@ -1733,13 +2061,17 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         removeExistingReceipt: Boolean
     ): Boolean {
         val str = currentStrings()
-        val parsedAmt = FormatUtils.parseLocalizedNumber(amountRaw)
+        val parsedAmt = FormatUtils.parseStrictPositiveNumber(amountRaw)
         if (shopId.isBlank()) {
             emitToast(str.addShopFirstPlaceholder, true)
             return false
         }
+        if (!FormatUtils.isISODate(date)) {
+            emitToast(str.invalidDateRequired, true)
+            return false
+        }
         if (parsedAmt == null || parsedAmt <= 0.0) {
-            emitToast(str.paymentAmountRequired, true)
+            emitToast(str.negativeAmountRejected, true)
             return false
         }
         val cleanAmt = SecurityUtils.sanitizeNumber(parsedAmt, 0.01)
@@ -1751,7 +2083,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
                 PaymentEntity(
                     id = editing?.id ?: SecurityUtils.uid("pay"),
                     shopId = shopId,
-                    date = if (FormatUtils.isISODate(date)) date else FormatUtils.todayISO(),
+                    date = date.trim(),
                     amount = cleanAmt,
                     note = SecurityUtils.sanitizeText(note, 250),
                     receiptId = editing?.receiptId,
@@ -1798,13 +2130,17 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     ): Boolean {
         val str = currentStrings()
         val cleanDesc = SecurityUtils.sanitizeText(description, 300)
-        val parsedAmt = FormatUtils.parseLocalizedNumber(amountRaw)
+        val parsedAmt = FormatUtils.parseStrictPositiveNumber(amountRaw)
+        if (!FormatUtils.isISODate(date)) {
+            emitToast(str.invalidDateRequired, true)
+            return false
+        }
         if (cleanDesc.isEmpty()) {
             emitToast(str.expenseDescRequired, true)
             return false
         }
         if (parsedAmt == null || parsedAmt <= 0.0) {
-            emitToast(str.amountRequired, true)
+            emitToast(str.negativeAmountRejected, true)
             return false
         }
         val cleanAmt = SecurityUtils.sanitizeNumber(parsedAmt, 0.01)
@@ -1816,7 +2152,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
                 ExpenseEntity(
                     id = editing?.id ?: SecurityUtils.uid("exp"),
                     category = SecurityUtils.sanitizeText(category, 60).ifEmpty { "أخرى" },
-                    date = if (FormatUtils.isISODate(date)) date else FormatUtils.todayISO(),
+                    date = date.trim(),
                     description = cleanDesc,
                     amount = cleanAmt,
                     receiptId = editing?.receiptId,
@@ -1867,13 +2203,17 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     ): Boolean {
         val str = currentStrings()
         val cleanName = SecurityUtils.sanitizeText(personName, 120)
-        val parsedAmt = FormatUtils.parseLocalizedNumber(amountRaw)
+        val parsedAmt = FormatUtils.parseStrictPositiveNumber(amountRaw)
+        if (!FormatUtils.isISODate(date)) {
+            emitToast(str.invalidDateRequired, true)
+            return false
+        }
         if (cleanName.isEmpty()) {
             emitToast(str.personNameRequired, true)
             return false
         }
         if (parsedAmt == null || parsedAmt <= 0.0) {
-            emitToast(str.amountRequired, true)
+            emitToast(str.negativeAmountRejected, true)
             return false
         }
         val cleanAmt = SecurityUtils.sanitizeNumber(parsedAmt, 0.01)
@@ -1890,7 +2230,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
                     direction = safeDirection,
                     category = SecurityUtils.sanitizeText(category, 60).ifEmpty { "سلفة" },
                     amount = cleanAmt,
-                    date = if (FormatUtils.isISODate(date)) date else FormatUtils.todayISO(),
+                    date = date.trim(),
                     dueDate = if (FormatUtils.isISODate(dueDate)) dueDate else "",
                     notes = SecurityUtils.sanitizeText(notes, 300),
                     receiptId = editing?.receiptId,
@@ -1925,15 +2265,19 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         issueVoucherAfter: String = "" // "", "PDF", "PRINT", "TEXT"
     ): Boolean {
         val str = currentStrings()
-        val parsedAmt = FormatUtils.parseLocalizedNumber(amountRaw)
+        val parsedAmt = FormatUtils.parseStrictPositiveNumber(amountRaw)
+        if (!FormatUtils.isISODate(date)) {
+            emitToast(str.invalidDateRequired, true)
+            return false
+        }
         if (parsedAmt == null || parsedAmt <= 0.0) {
-            emitToast(str.paymentAmountRequired, true)
+            emitToast(str.negativeAmountRejected, true)
             return false
         }
         val cleanAmt = SecurityUtils.sanitizeNumber(parsedAmt, 0.01)
         val draft = transient.value.draftPersonalDebtPaymentReceipt
         val cleanNote = SecurityUtils.sanitizeText(note, 250)
-        val cleanDate = if (FormatUtils.isISODate(date)) date else FormatUtils.todayISO()
+        val cleanDate = date.trim()
         val paymentEntity = PersonalDebtPaymentEntity(
             id = SecurityUtils.uid("pdp"),
             debtId = summary.debt.id,
@@ -1944,7 +2288,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
             createdAt = FormatUtils.nowISO()
         )
         val newTotalSettled = FormatUtils.roundMoney(summary.totalSettled + cleanAmt)
-        val newRemaining = FormatUtils.roundMoney((summary.debt.amount - newTotalSettled).coerceAtLeast(0.0))
+        val newRemaining = FormatUtils.roundMoney(summary.debt.amount - newTotalSettled)
         val voucherKind = if (summary.debt.direction == DebtDirection.OWED_TO_ME) {
             StatementShareUtils.DebtVoucherKind.RECEIPT
         } else {
@@ -2052,14 +2396,20 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { emitDebtVoucherPrint(payload) }
     }
 
+    private fun activePdfPalette(): StatementShareUtils.PdfPaletteSpec {
+        val settings = uiState.value.settings
+        return StatementShareUtils.resolvePdfPalette(settings.pdfColorTheme, settings.colorTheme)
+    }
+
     fun previewDebtVoucherPdf(summary: PersonalDebtSummary, payment: PersonalDebtPaymentEntity? = null) {
         val payload = buildDebtVoucherPayload(summary, payment)
         val str = currentStrings()
         val cur = uiState.value.settings.currency
+        val pdfTheme = activePdfPalette()
         val title = "${StatementShareUtils.resolveVoucherTitle(payload.kind, str)} - ${payload.personName}"
         viewModelScope.launch {
             runCatching {
-                StatementShareUtils.generateDebtVoucherPdf(getApplication(), payload, cur, str)
+                StatementShareUtils.generateDebtVoucherPdf(getApplication(), payload, cur, str, pdfTheme)
             }.onSuccess { file ->
                 transient.update {
                     it.copy(viewingPdfPreview = PdfPreviewPayload(file.absolutePath, file.name, title))
@@ -2081,8 +2431,9 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun emitDebtVoucherPdf(payload: StatementShareUtils.DebtVoucherPayload) {
         val str = currentStrings()
         val cur = uiState.value.settings.currency
+        val pdfTheme = activePdfPalette()
         runCatching {
-            StatementShareUtils.generateDebtVoucherPdf(getApplication(), payload, cur, str)
+            StatementShareUtils.generateDebtVoucherPdf(getApplication(), payload, cur, str, pdfTheme)
         }.onSuccess { file ->
             _events.emit(UiEvent.SharePdf(file.name, file.absolutePath))
         }.onFailure { err ->
@@ -2093,8 +2444,9 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun emitDebtVoucherPrint(payload: StatementShareUtils.DebtVoucherPayload) {
         val str = currentStrings()
         val cur = uiState.value.settings.currency
+        val pdfTheme = activePdfPalette()
         val html = withContext(Dispatchers.Default) {
-            StatementShareUtils.buildDebtVoucherHtml(payload, cur, str, getApplication())
+            StatementShareUtils.buildDebtVoucherHtml(payload, cur, str, getApplication(), pdfTheme)
         }
         val title = StatementShareUtils.resolveVoucherTitle(payload.kind, str)
         _events.emit(UiEvent.PrintReportHtml("$title - ${payload.personName}", html))
@@ -2176,10 +2528,11 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         if (summaries.isEmpty()) return
         val str = currentStrings()
         val cur = uiState.value.settings.currency
+        val pdfTheme = activePdfPalette()
         val payload = buildPersonDebtStatementPayload(personName, summaries, str)
         viewModelScope.launch {
             val html = withContext(Dispatchers.Default) {
-                StatementShareUtils.buildPersonDebtStatementHtml(payload, cur, str, getApplication())
+                StatementShareUtils.buildPersonDebtStatementHtml(payload, cur, str, getApplication(), pdfTheme)
             }
             _events.emit(UiEvent.PrintReportHtml("${str.personAccountReportTitle}: $personName", html))
         }
@@ -2189,10 +2542,11 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         if (summaries.isEmpty()) return
         val str = currentStrings()
         val cur = uiState.value.settings.currency
+        val pdfTheme = activePdfPalette()
         val payload = buildPersonDebtStatementPayload(personName, summaries, str)
         viewModelScope.launch {
             runCatching {
-                StatementShareUtils.generatePersonDebtStatementPdf(getApplication(), payload, cur, str)
+                StatementShareUtils.generatePersonDebtStatementPdf(getApplication(), payload, cur, str, pdfTheme)
             }.onSuccess { file ->
                 _events.emit(UiEvent.SharePdf(file.name, file.absolutePath))
             }.onFailure { err ->
@@ -2205,10 +2559,11 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         if (summaries.isEmpty()) return
         val str = currentStrings()
         val cur = uiState.value.settings.currency
+        val pdfTheme = activePdfPalette()
         val payload = buildPersonDebtStatementPayload(personName, summaries, str)
         viewModelScope.launch {
             runCatching {
-                StatementShareUtils.generatePersonDebtStatementPdf(getApplication(), payload, cur, str)
+                StatementShareUtils.generatePersonDebtStatementPdf(getApplication(), payload, cur, str, pdfTheme)
             }.onSuccess { file ->
                 transient.update {
                     it.copy(
@@ -2303,25 +2658,22 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
 
     // Shopping list
     fun addShoppingItem(name: String, qty: String, estimatedPriceRaw: String = "") {
+        val str = currentStrings()
         if (SecurityUtils.sanitizeText(name, 120).isEmpty()) {
-            emitToast("اكتب اسم الصنف.", true)
+            emitToast(str.itemNameRequired, true)
             return
         }
         val parsedPrice = if (estimatedPriceRaw.isBlank()) {
             0.0
         } else {
-            FormatUtils.parseLocalizedNumber(estimatedPriceRaw) ?: run {
-                emitToast("أدخل سعراً تقديرياً صحيحاً أو اتركه فارغاً.", true)
+            FormatUtils.parseStrictNonNegativeNumber(estimatedPriceRaw) ?: run {
+                emitToast(str.negativeAmountRejected, true)
                 return
             }
         }
-        if (parsedPrice < 0.0) {
-            emitToast("السعر التقديري لا يمكن أن يكون سالباً.", true)
-            return
-        }
         viewModelScope.launch {
             repository.addShoppingItem(name, qty, parsedPrice)
-            emitToast("تمت الإضافة للقائمة.")
+            emitToast(str.toastSaved)
         }
     }
 
@@ -2498,7 +2850,8 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
                     rowsLimit = 1500,
                     statementLimit = 2500
                 )
-                fullRep to StatementShareUtils.generateReportPdf(getApplication(), fullRep, state.settings.currency, str)
+                val pdfTheme = StatementShareUtils.resolvePdfPalette(state.settings.pdfColorTheme, state.settings.colorTheme)
+                fullRep to StatementShareUtils.generateReportPdf(getApplication(), fullRep, state.settings.currency, str, pdfTheme)
             }.onSuccess { (fullRep, file) ->
                 transient.update {
                     it.copy(
@@ -2540,6 +2893,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val shopMap = state.shopBalances.associateBy { it.shop.id }
+        val pdfTheme = StatementShareUtils.resolvePdfPalette(state.settings.pdfColorTheme, state.settings.colorTheme)
         viewModelScope.launch {
             runCatching {
                 val fullRep = repository.calculateReportFromDb(
@@ -2554,7 +2908,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
                     rowsLimit = 1500,
                     statementLimit = 2500
                 )
-                StatementShareUtils.generateReportPdf(getApplication(), fullRep, state.settings.currency, str)
+                StatementShareUtils.generateReportPdf(getApplication(), fullRep, state.settings.currency, str, pdfTheme)
             }.onSuccess { file ->
                 _events.emit(UiEvent.SharePdf(file.name, file.absolutePath))
             }.onFailure { err ->
@@ -2572,6 +2926,7 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val shopMap = state.shopBalances.associateBy { it.shop.id }
+        val pdfTheme = StatementShareUtils.resolvePdfPalette(state.settings.pdfColorTheme, state.settings.colorTheme)
         viewModelScope.launch {
             runCatching {
                 val fullRep = repository.calculateReportFromDb(
@@ -2591,7 +2946,8 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
                         rep = fullRep,
                         cur = state.settings.currency,
                         strings = str,
-                        context = getApplication()
+                        context = getApplication(),
+                        pdfTheme = pdfTheme
                     )
                     val jobName = "${str.reportTitle(fullRep.reportType)} - ${FormatUtils.todayISO()}"
                     jobName to html
@@ -2601,6 +2957,383 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 emitToast(err.message ?: "Print error", true)
             }
+        }
+    }
+
+    // Universal Section Export (Preview PDF / Print / Share PDF / Share Text)
+    private fun buildSectionExportPayload(section: AppSection): StatementShareUtils.SectionTableExportPayload {
+        val state = uiState.value
+        val str = currentStrings()
+        val cur = state.settings.currency
+        val tb = state.trialBalance
+        val queryHint = if (state.screenSearchQuery.isNotBlank()) " · ${str.searchBtnLabel}: ${state.screenSearchQuery}" else ""
+        val periodHint = if (state.dateFilterPreset != DateFilterPreset.ALL) {
+            val (f, t) = FormatUtils.resolveDateRange(state.dateFilterPreset, state.specificDateIso)
+            "${f.ifBlank { "…" }} → ${t.ifBlank { "…" }}"
+        } else str.presetAllTime
+        val subtitle = "$periodHint$queryHint"
+
+        return when (section) {
+            AppSection.SHOPS -> {
+                val filtered = state.shopBalances.filter { sb ->
+                    val q = state.screenSearchQuery.trim()
+                    q.isBlank() || sb.shop.name.contains(q, true) || sb.shop.category.contains(q, true) || sb.shop.phone.contains(q, true)
+                }
+                val rows = filtered.map { sb ->
+                    val status = when {
+                        sb.balance > 0.009 -> str.statusDebtOwed
+                        sb.balance < -0.009 -> str.statusCreditYours
+                        else -> str.statusSettled
+                    }
+                    listOf(
+                        sb.shop.name,
+                        sb.shop.category,
+                        status,
+                        FormatUtils.money(abs(sb.balance), cur)
+                    )
+                }
+                val net = FormatUtils.roundMoney(filtered.sumOf { it.balance })
+                StatementShareUtils.SectionTableExportPayload(
+                    slug = "shops",
+                    title = str.tileShops,
+                    subtitle = subtitle,
+                    columns = listOf(str.shopLabel, str.categoryLabel, str.colMovementLabel, str.colBalanceLabel),
+                    rows = rows,
+                    summaryPairs = listOf(
+                        str.totalRecordsCountLabel to "${filtered.size}",
+                        str.owedShopsCountLabel to "${filtered.count { it.balance > 0.009 }}",
+                        str.creditShopsCountLabel to "${filtered.count { it.balance < -0.009 }}"
+                    ),
+                    footerLabel = str.totalBalanceBottomLabel,
+                    footerValue = FormatUtils.money(abs(net), cur),
+                    footerIsOwed = net > 0.009,
+                    footerIsCredit = net < -0.009
+                )
+            }
+
+            AppSection.OPERATIONS, AppSection.TRANSACTIONS -> {
+                val rows = state.pagedOperations.map { op ->
+                    val sign = if (op.kind == "PAYMENT") "-" else "+"
+                    val amtStr = "$sign${FormatUtils.money(op.amount, cur)}"
+                    val balStr = when (op.kind) {
+                        "PURCHASE" -> FormatUtils.money(abs(op.amount - op.paid), cur)
+                        "PAYMENT" -> FormatUtils.money(op.amount, cur)
+                        else -> FormatUtils.money(op.amount, cur)
+                    }
+                    listOf(
+                        FormatUtils.formatPhoneDate(op.date, getApplication(), str.lang.code),
+                        if (op.subTitle.isNotBlank()) "${op.title} — ${op.subTitle}" else op.title,
+                        amtStr,
+                        balStr
+                    )
+                }
+                StatementShareUtils.SectionTableExportPayload(
+                    slug = "operations",
+                    title = str.tileOperations,
+                    subtitle = subtitle,
+                    columns = listOf(str.colDateLabel, str.colStatementLabel, str.colMovementLabel, str.colBalanceLabel),
+                    rows = rows,
+                    summaryPairs = listOf(
+                        str.totalRecordsCountLabel to "${state.operationsFilteredCount}",
+                        str.purchasesWord to FormatUtils.money(state.totalCreditPurchases, cur),
+                        str.paymentsWord to FormatUtils.money(state.totalPayments, cur),
+                        str.expensesWord to FormatUtils.money(state.totalExpenses, cur)
+                    ),
+                    footerLabel = str.totalBalanceBottomLabel,
+                    footerValue = FormatUtils.money(abs(state.netDebt), cur),
+                    footerIsOwed = state.netDebt > 0.009,
+                    footerIsCredit = state.netDebt < -0.009
+                )
+            }
+
+            AppSection.CREDIT_PURCHASES -> {
+                val shopNames = state.shops.associate { it.id to it.name }
+                val rows = state.pagedPurchases.map { p ->
+                    val rem = FormatUtils.roundMoney(p.amount - p.paid)
+                    listOf(
+                        FormatUtils.formatPhoneDate(p.date, getApplication(), str.lang.code),
+                        "${shopNames[p.shopId] ?: str.deletedShop} — ${p.description}",
+                        FormatUtils.money(p.amount, cur),
+                        FormatUtils.money(abs(rem), cur)
+                    )
+                }
+                StatementShareUtils.SectionTableExportPayload(
+                    slug = "purchases",
+                    title = str.tileCreditPurchases,
+                    subtitle = subtitle,
+                    columns = listOf(str.colDateLabel, str.colStatementLabel, str.invoiceTotalRequired.trimEnd(' ', '*'), str.remainingLabel),
+                    rows = rows,
+                    summaryPairs = listOf(
+                        str.totalRecordsCountLabel to "${state.purchasesFilteredCount}",
+                        str.tileCreditPurchases to FormatUtils.money(state.purchasesFilteredTotal, cur)
+                    ),
+                    footerLabel = str.totalBalanceBottomLabel,
+                    footerValue = FormatUtils.money(state.purchasesFilteredTotal, cur),
+                    footerIsOwed = state.purchasesFilteredTotal > 0.009
+                )
+            }
+
+            AppSection.PAYMENTS_LOG -> {
+                val shopNames = state.shops.associate { it.id to it.name }
+                val rows = state.pagedPayments.map { p ->
+                    val desc = (shopNames[p.shopId] ?: str.deletedShop) + if (p.note.isNotBlank()) " — ${p.note}" else ""
+                    listOf(
+                        FormatUtils.formatPhoneDate(p.date, getApplication(), str.lang.code),
+                        desc,
+                        FormatUtils.money(p.amount, cur),
+                        str.paymentsWord
+                    )
+                }
+                StatementShareUtils.SectionTableExportPayload(
+                    slug = "payments",
+                    title = str.tilePaymentsLog,
+                    subtitle = subtitle,
+                    columns = listOf(str.colDateLabel, str.colStatementLabel, str.paymentAmountRequired.trimEnd(' ', '*'), str.typeColWord),
+                    rows = rows,
+                    summaryPairs = listOf(
+                        str.totalRecordsCountLabel to "${state.paymentsFilteredCount}",
+                        str.tilePaymentsLog to FormatUtils.money(state.paymentsFilteredTotal, cur)
+                    ),
+                    footerLabel = str.tilePaymentsLog,
+                    footerValue = FormatUtils.money(state.paymentsFilteredTotal, cur),
+                    footerIsCredit = state.paymentsFilteredTotal > 0.009
+                )
+            }
+
+            AppSection.EXPENSES_LOG -> {
+                val rows = state.pagedExpenses.map { e ->
+                    listOf(
+                        FormatUtils.formatPhoneDate(e.date, getApplication(), str.lang.code),
+                        e.description,
+                        e.category,
+                        FormatUtils.money(e.amount, cur)
+                    )
+                }
+                StatementShareUtils.SectionTableExportPayload(
+                    slug = "expenses",
+                    title = str.tileExpensesLog,
+                    subtitle = subtitle,
+                    columns = listOf(str.colDateLabel, str.colStatementLabel, str.categoryLabel, str.amountRequired.trimEnd(' ', '*')),
+                    rows = rows,
+                    summaryPairs = listOf(
+                        str.totalRecordsCountLabel to "${state.expensesFilteredCount}",
+                        str.tileExpensesLog to FormatUtils.money(state.expensesFilteredTotal, cur)
+                    ),
+                    footerLabel = str.tileExpensesLog,
+                    footerValue = FormatUtils.money(state.expensesFilteredTotal, cur),
+                    footerIsOwed = state.expensesFilteredTotal > 0.009
+                )
+            }
+
+            AppSection.PERSONAL_DEBTS, AppSection.DEBTS_OWED_TO_ME, AppSection.DEBTS_OWED_BY_ME -> {
+                val q = state.screenSearchQuery.trim()
+                val dirFilter = when (section) {
+                    AppSection.DEBTS_OWED_TO_ME -> DebtDirection.OWED_TO_ME
+                    AppSection.DEBTS_OWED_BY_ME -> DebtDirection.OWED_BY_ME
+                    else -> null
+                }
+                val filtered = state.personalDebtSummaries.filter { s ->
+                    (dirFilter == null || s.debt.direction == dirFilter) &&
+                        FormatUtils.matchesDatePreset(s.debt.date, state.dateFilterPreset, state.specificDateIso) &&
+                        (q.isBlank() || s.debt.personName.contains(q, true) || s.debt.category.contains(q, true) || s.debt.notes.contains(q, true))
+                }
+                val rows = filtered.map { s ->
+                    val dLabel = if (s.debt.direction == DebtDirection.OWED_TO_ME) str.debtOwedToMe else str.debtOwedByMe
+                    val remTxt = if (s.remaining < -0.009) {
+                        "${FormatUtils.money(abs(s.remaining), cur)} (${str.overpaymentCreditLabel})"
+                    } else {
+                        FormatUtils.money(s.remaining, cur)
+                    }
+                    listOf(
+                        FormatUtils.formatPhoneDate(s.debt.date, getApplication(), str.lang.code),
+                        "${s.debt.personName} · $dLabel",
+                        FormatUtils.money(s.debt.amount, cur),
+                        remTxt
+                    )
+                }
+                val netSigned = FormatUtils.roundMoney(
+                    filtered.sumOf {
+                        if (it.debt.direction == DebtDirection.OWED_TO_ME) it.remaining else -it.remaining
+                    }
+                )
+                StatementShareUtils.SectionTableExportPayload(
+                    slug = "personal-debts",
+                    title = when (section) {
+                        AppSection.DEBTS_OWED_TO_ME -> str.tileDebtForYou
+                        AppSection.DEBTS_OWED_BY_ME -> str.tileDebtOnYou
+                        else -> str.personalDebtsTitle
+                    },
+                    subtitle = subtitle,
+                    columns = listOf(str.colDateLabel, str.colStatementLabel, str.voucherOriginalDebtLabel, str.remainingLabel),
+                    rows = rows,
+                    summaryPairs = listOf(
+                        str.netPersonalDebtOwedToMe to FormatUtils.money(state.personalOwedToMeRemaining, cur),
+                        str.netPersonalDebtOwedByMe to FormatUtils.money(state.personalOwedByMeRemaining, cur)
+                    ),
+                    footerLabel = str.netAccountBalanceLabel,
+                    footerValue = FormatUtils.money(abs(netSigned), cur),
+                    footerIsCredit = netSigned > 0.009,
+                    footerIsOwed = netSigned < -0.009
+                )
+            }
+
+            AppSection.SHOPPING_LIST -> {
+                val q = state.screenSearchQuery.trim()
+                val filtered = state.shoppingList.filter { item ->
+                    q.isBlank() || item.name.contains(q, true) || item.qty.contains(q, true)
+                }
+                val rows = filtered.map { item ->
+                    listOf(
+                        if (item.done) "✓" else "•",
+                        item.name,
+                        item.qty.ifBlank { "—" },
+                        if (item.estimatedPrice > 0.0) FormatUtils.money(item.estimatedPrice, cur) else "—"
+                    )
+                }
+                val estTotal = FormatUtils.roundMoney(filtered.filter { !it.done }.sumOf { it.estimatedPrice })
+                StatementShareUtils.SectionTableExportPayload(
+                    slug = "shopping-list",
+                    title = str.shoppingListTitle,
+                    subtitle = subtitle,
+                    columns = listOf(str.typeColWord, str.itemNameRequired.trimEnd(' ', '*'), str.qtyLabel, str.estimatedPriceLabel),
+                    rows = rows,
+                    summaryPairs = listOf(
+                        str.pendingSectionLabel to "${filtered.count { !it.done }}",
+                        str.purchasedSectionLabel to "${filtered.count { it.done }}",
+                        str.estimatedTotalLabel to FormatUtils.money(estTotal, cur)
+                    ),
+                    footerLabel = str.estimatedTotalLabel,
+                    footerValue = FormatUtils.money(estTotal, cur)
+                )
+            }
+
+            AppSection.ANALYTICS -> {
+                val rows = state.monthlyTrends.map { pt ->
+                    val totalOut = FormatUtils.roundMoney(pt.payments + pt.expenses)
+                    listOf(
+                        pt.label,
+                        FormatUtils.money(pt.purchases, cur),
+                        FormatUtils.money(pt.payments, cur),
+                        FormatUtils.money(totalOut, cur)
+                    )
+                }
+                StatementShareUtils.SectionTableExportPayload(
+                    slug = "analytics",
+                    title = str.analyticsTitle,
+                    subtitle = subtitle,
+                    columns = listOf(str.colDateLabel, str.purchasesWord, str.paymentsWord, str.totalCashOutflowLabel),
+                    rows = rows,
+                    summaryPairs = listOf(
+                        str.healthRepaymentRate to "${state.repaymentRatioPercent}%",
+                        str.healthActiveShops to "${state.activeDebtShopsCount}",
+                        str.doubleEntryTitle to "${FormatUtils.money(tb.totalDebit, cur)} / ${FormatUtils.money(tb.totalCredit, cur)}"
+                    ),
+                    footerLabel = str.totalBalanceBottomLabel,
+                    footerValue = FormatUtils.money(abs(state.netDebt), cur),
+                    footerIsOwed = state.netDebt > 0.009,
+                    footerIsCredit = state.netDebt < -0.009
+                )
+            }
+
+            else -> {
+                // DASHBOARD / Double-Entry Trial Balance Report
+                val rows = tb.accountRows.map { row ->
+                    val netBal = FormatUtils.roundMoney(row.netBalance)
+                    val netTxt = FormatUtils.money(abs(netBal), cur) +
+                        if (netBal > 0.009) " (${str.debitColLabel})" else if (netBal < -0.009) " (${str.creditColLabel})" else ""
+                    listOf(
+                        "${row.account.code} · ${row.account.localizedTitle(str.lang)}",
+                        FormatUtils.money(row.totalDebit, cur),
+                        FormatUtils.money(row.totalCredit, cur),
+                        netTxt
+                    )
+                }
+                StatementShareUtils.SectionTableExportPayload(
+                    slug = "trial-balance",
+                    title = str.doubleEntryTitle,
+                    subtitle = "${str.trialBalanceCountLabel}: ${tb.entryCount} · ${if (tb.isBalanced) str.balancedStatusLabel else ""}",
+                    columns = listOf(str.colStatementLabel, str.debitColLabel, str.creditColLabel, str.colBalanceLabel),
+                    rows = rows,
+                    summaryPairs = listOf(
+                        str.debitColLabel to FormatUtils.money(tb.totalDebit, cur),
+                        str.creditColLabel to FormatUtils.money(tb.totalCredit, cur),
+                        str.currentLedgerBalanceLabel to FormatUtils.money(abs(state.netDebt), cur)
+                    ),
+                    footerLabel = str.totalBalanceBottomLabel,
+                    footerValue = "${FormatUtils.money(abs(state.netDebt), cur)} · ${if (tb.isBalanced) str.balancedStatusLabel else ""}",
+                    footerIsOwed = state.netDebt > 0.009,
+                    footerIsCredit = state.netDebt < -0.009
+                )
+            }
+        }
+    }
+
+    fun previewSectionReport(section: AppSection) {
+        if (section == AppSection.REPORTS) {
+            previewReportPdf()
+            return
+        }
+        val str = currentStrings()
+        val payload = buildSectionExportPayload(section)
+        val pdfTheme = activePdfPalette()
+        viewModelScope.launch {
+            runCatching {
+                StatementShareUtils.generateSectionExportPdf(getApplication(), payload, str, pdfTheme)
+            }.onSuccess { file ->
+                transient.update {
+                    it.copy(viewingPdfPreview = PdfPreviewPayload(file.absolutePath, file.name, payload.title))
+                }
+            }.onFailure { err ->
+                emitToast(err.message ?: "PDF error", true)
+            }
+        }
+    }
+
+    fun printSectionReport(section: AppSection) {
+        if (section == AppSection.REPORTS) {
+            printReport()
+            return
+        }
+        val str = currentStrings()
+        val payload = buildSectionExportPayload(section)
+        val pdfTheme = activePdfPalette()
+        viewModelScope.launch {
+            val html = withContext(Dispatchers.Default) {
+                StatementShareUtils.buildSectionExportHtml(payload, str, pdfTheme)
+            }
+            _events.emit(UiEvent.PrintReportHtml("${payload.title} - ${FormatUtils.todayISO()}", html))
+        }
+    }
+
+    fun shareSectionReportPdf(section: AppSection) {
+        if (section == AppSection.REPORTS) {
+            shareReportPdf()
+            return
+        }
+        val str = currentStrings()
+        val payload = buildSectionExportPayload(section)
+        val pdfTheme = activePdfPalette()
+        viewModelScope.launch {
+            runCatching {
+                StatementShareUtils.generateSectionExportPdf(getApplication(), payload, str, pdfTheme)
+            }.onSuccess { file ->
+                _events.emit(UiEvent.SharePdf(file.name, file.absolutePath))
+            }.onFailure { err ->
+                emitToast(err.message ?: "PDF error", true)
+            }
+        }
+    }
+
+    fun shareSectionReportText(section: AppSection) {
+        if (section == AppSection.REPORTS) {
+            shareStatementText()
+            return
+        }
+        val str = currentStrings()
+        val payload = buildSectionExportPayload(section)
+        val text = StatementShareUtils.buildSectionExportText(payload, str)
+        viewModelScope.launch {
+            _events.emit(UiEvent.ShareText("${payload.title} - ${str.appName}", text))
         }
     }
 
@@ -2857,6 +3590,184 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Google Drive Backup, Auto-Prune & Restore
+    fun connectGoogleDrive(chosenEmail: String? = null) {
+        val targetEmail = chosenEmail?.trim()?.takeIf { it.contains("@") }
+        runWithDriveToken(accountEmailOverride = targetEmail) { token ->
+            val info = runCatching { GoogleDriveBackupClient.fetchUserInfo(token) }.getOrNull()
+            val resolvedEmail = info?.email?.ifBlank { targetEmail.orEmpty() } ?: targetEmail.orEmpty()
+            repository.saveGoogleDriveConnection(
+                email = resolvedEmail,
+                enableAutoUpload = true
+            )
+            val files = repository.listGoogleDriveBackups(token)
+            transient.update { it.copy(driveBackups = files) }
+            val updatedSettings = repository.settingsStore.getOnce()
+            HesabReminderWorker.syncSchedule(
+                getApplication(),
+                updatedSettings.dueNotificationsEnabled ||
+                    updatedSettings.autoDailyBackupEnabled ||
+                    updatedSettings.googleDriveBackupEnabled
+            )
+            emitToast(currentStrings().toastUpdated)
+        }
+    }
+
+    fun requestSwitchGoogleDriveAccount() {
+        viewModelScope.launch {
+            _events.emit(UiEvent.RequestGoogleAccountPicker)
+        }
+    }
+
+    fun disconnectGoogleDrive() {
+        viewModelScope.launch {
+            pendingDriveAction = null
+            repository.clearGoogleDriveConnection()
+            transient.update { it.copy(driveBackups = emptyList(), isDriveBusy = false) }
+            val s = repository.settingsStore.getOnce()
+            HesabReminderWorker.syncSchedule(
+                getApplication(),
+                s.dueNotificationsEnabled || s.autoDailyBackupEnabled
+            )
+            emitToast(currentStrings().toastUpdated)
+        }
+    }
+
+    fun refreshGoogleDriveBackups() {
+        runWithDriveToken { token ->
+            val files = repository.listGoogleDriveBackups(token)
+            transient.update { it.copy(driveBackups = files) }
+        }
+    }
+
+    fun uploadBackupToGoogleDriveNow() {
+        val str = currentStrings()
+        runWithDriveToken { token ->
+            val deleteOld = uiState.value.settings.googleDriveDeleteOldEnabled
+            val result = repository.uploadBackupToGoogleDrive(
+                accessToken = token,
+                deleteOlderBackups = deleteOld,
+                markAsDaily = false
+            )
+            val files = repository.listGoogleDriveBackups(token)
+            transient.update { it.copy(driveBackups = files) }
+            val msg = if (result.deletedOldCount > 0) {
+                "${str.driveUploadSuccessMsg} (-${result.deletedOldCount})"
+            } else {
+                str.driveUploadSuccessMsg
+            }
+            emitToast(msg)
+        }
+    }
+
+    fun prepareRestoreFromGoogleDrive(driveFile: DriveBackupFile) {
+        runWithDriveToken { token ->
+            val tempFile = repository.downloadDriveBackupToTempFile(token, driveFile)
+            when (val res = repository.prepareRestoreFromBackupFile(tempFile)) {
+                PrepareRestoreResult.NeedsPassword ->
+                    transient.update { it.copy(pendingEncryptedRestoreFilePath = tempFile.absolutePath) }
+                is PrepareRestoreResult.Ready ->
+                    transient.update { it.copy(pendingRestore = res.data) }
+            }
+        }
+    }
+
+    fun deleteGoogleDriveBackup(driveFile: DriveBackupFile) {
+        runWithDriveToken { token ->
+            repository.deleteGoogleDriveBackup(token, driveFile.id)
+            val files = repository.listGoogleDriveBackups(token)
+            transient.update { it.copy(driveBackups = files) }
+            emitToast(currentStrings().toastDeleted)
+        }
+    }
+
+    fun setGoogleDriveBackupEnabled(enabled: Boolean) {
+        val str = currentStrings()
+        if (enabled && uiState.value.settings.googleDriveEmail.isBlank()) {
+            connectGoogleDrive(null)
+            return
+        }
+        viewModelScope.launch {
+            repository.setGoogleDriveBackupEnabled(enabled)
+            val s = repository.settingsStore.getOnce()
+            HesabReminderWorker.syncSchedule(
+                getApplication(),
+                s.dueNotificationsEnabled || s.autoDailyBackupEnabled || enabled
+            )
+            emitToast(str.toastUpdated)
+        }
+    }
+
+    fun setGoogleDriveDeleteOldEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setGoogleDriveDeleteOldEnabled(enabled)
+            emitToast(currentStrings().toastUpdated)
+        }
+    }
+
+    fun onDriveConsentResult(resultCode: Int, data: Intent?) {
+        val str = currentStrings()
+        val action = pendingDriveAction
+        pendingDriveAction = null
+        if (action == null) {
+            transient.update { it.copy(isDriveBusy = false) }
+            return
+        }
+        val token = runCatching {
+            GoogleDriveBackupClient.extractTokenFromConsentResult(getApplication(), data)
+        }.getOrNull()
+        if (token.isNullOrBlank()) {
+            transient.update { it.copy(isDriveBusy = false) }
+            viewModelScope.launch {
+                repository.setGoogleDriveSyncStatus(str.driveAuthFailedMsg)
+            }
+            emitToast(str.driveAuthFailedMsg, true)
+            return
+        }
+        viewModelScope.launch {
+            transient.update { it.copy(isDriveBusy = true) }
+            runCatching { action(token) }
+                .onFailure { err ->
+                    val errMsg = err.message ?: str.driveAuthFailedMsg
+                    repository.setGoogleDriveSyncStatus(errMsg)
+                    emitToast(errMsg, true)
+                }
+            transient.update { it.copy(isDriveBusy = false) }
+        }
+    }
+
+    private fun runWithDriveToken(
+        accountEmailOverride: String? = null,
+        block: suspend (String) -> Unit
+    ) {
+        val str = currentStrings()
+        val targetEmail = accountEmailOverride ?: uiState.value.settings.googleDriveEmail.takeIf { it.isNotBlank() }
+        viewModelScope.launch {
+            transient.update { it.copy(isDriveBusy = true) }
+            when (val auth = GoogleDriveBackupClient.requestAuthorization(getApplication(), targetEmail)) {
+                is DriveAuthState.Authorized -> {
+                    runCatching { block(auth.accessToken) }
+                        .onFailure { err ->
+                            val msg = err.message ?: str.driveAuthFailedMsg
+                            repository.setGoogleDriveSyncStatus(msg)
+                            emitToast(msg, true)
+                        }
+                    transient.update { it.copy(isDriveBusy = false) }
+                }
+                is DriveAuthState.NeedsUserConsent -> {
+                    pendingDriveAction = block
+                    _events.emit(UiEvent.RequestDriveConsent(auth.pendingIntent))
+                }
+                is DriveAuthState.Error -> {
+                    val msg = auth.message.ifBlank { str.driveAuthFailedMsg }
+                    repository.setGoogleDriveSyncStatus(msg)
+                    transient.update { it.copy(isDriveBusy = false) }
+                    emitToast(msg, true)
+                }
+            }
+        }
+    }
+
     // Settings & PIN
     fun saveGeneralSettings(currency: String, budgetRaw: String) {
         val parsedBudget = if (budgetRaw.isBlank()) 0.0 else FormatUtils.parseLocalizedNumber(budgetRaw)
@@ -2912,6 +3823,24 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setColorTheme(colorTheme: String) {
+        viewModelScope.launch {
+            repository.setColorTheme(colorTheme)
+        }
+    }
+
+    fun setPdfColorTheme(pdfColorTheme: String) {
+        viewModelScope.launch {
+            repository.setPdfColorTheme(pdfColorTheme)
+        }
+    }
+
+    fun setShowDoubleEntryBalance(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setShowDoubleEntryBalance(enabled)
+        }
+    }
+
     fun setLanguageCode(languageCode: String) {
         viewModelScope.launch {
             repository.setLanguageCode(languageCode)
@@ -2960,6 +3889,13 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setDashboardTileVisible(tile: DashboardTile, visible: Boolean) {
+        if (!tile.canHide) return
+        viewModelScope.launch {
+            repository.setSectionVisible(tile.name, visible)
+        }
+    }
+
     fun showAllSections() {
         viewModelScope.launch {
             repository.showAllSections()
@@ -2991,8 +3927,11 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     fun setDueNotificationsEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setDueNotificationsEnabled(enabled)
-            val autoBk = uiState.value.settings.autoDailyBackupEnabled
-            HesabReminderWorker.syncSchedule(getApplication(), enabled || autoBk)
+            val s = uiState.value.settings
+            HesabReminderWorker.syncSchedule(
+                getApplication(),
+                enabled || s.autoDailyBackupEnabled || s.googleDriveBackupEnabled
+            )
             emitToast(if (enabled) "تم تفعيل تنبيهات مواعيد السداد." else "تم إيقاف تنبيهات مواعيد السداد.")
         }
     }
@@ -3000,8 +3939,11 @@ class HesabViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoDailyBackupEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setAutoDailyBackupEnabled(enabled)
-            val dueNotif = uiState.value.settings.dueNotificationsEnabled
-            HesabReminderWorker.syncSchedule(getApplication(), dueNotif || enabled)
+            val s = uiState.value.settings
+            HesabReminderWorker.syncSchedule(
+                getApplication(),
+                s.dueNotificationsEnabled || enabled || s.googleDriveBackupEnabled
+            )
             emitToast(if (enabled) "تم تفعيل النسخ الاحتياطي التلقائي نهاية كل يوم." else "تم إيقاف النسخ التلقائي.")
         }
     }

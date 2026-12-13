@@ -7,6 +7,12 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -24,12 +30,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,9 +66,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -66,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -73,17 +87,25 @@ import com.example.data.local.AppSettings
 import com.example.data.local.RecurringExpenseEntity
 import com.example.data.util.AppLanguage
 import com.example.data.util.BiometricAuthHelper
+import com.example.data.util.DateFilterPreset
 import com.example.data.util.FormatUtils
 import com.example.data.util.LocalAppStrings
+import com.example.data.util.StatementShareUtils
 import com.example.ui.AppSection
+import com.example.ui.DashboardTile
 import com.example.ui.HesabUiState
 import com.example.ui.components.BmSoftBrandText
+import com.example.ui.components.CompactDateSearchBar
 import com.example.ui.components.ConfirmDialog
 import com.example.ui.components.DropdownSelector
+import com.example.ui.components.EmptyStateBox
 import com.example.ui.components.HesabLogoMark
+import com.example.ui.components.RealisticSectionIcon
 import com.example.ui.components.RecurringBillsDialog
 import com.example.ui.components.SectionCard
+import com.example.ui.theme.AppThemePalette
 import com.example.ui.theme.HesabTheme
+import com.example.ui.theme.PdfColorTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -91,8 +113,15 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     uiState: HesabUiState,
+    searchExpanded: Boolean = false,
+    onDismissSearch: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onDatePresetChange: (DateFilterPreset, String) -> Unit = { _, _ -> },
+    onClearSearchAndDate: () -> Unit = {},
     onSaveGeneralSettings: (currency: String, budgetRaw: String) -> Unit,
     onThemeModeChange: (String) -> Unit,
+    onColorThemeChange: (String) -> Unit = {},
+    onPdfColorThemeChange: (String) -> Unit = {},
     onLanguageCodeChange: (String) -> Unit,
     onFontScaleChange: (Float) -> Unit,
     onFontStyleModeChange: (String) -> Unit,
@@ -109,14 +138,18 @@ fun SettingsScreen(
     onDisablePin: () -> Unit,
     onDueNotificationsToggle: (Boolean) -> Unit,
     onAutoDailyBackupToggle: (Boolean) -> Unit,
+    onGoogleDriveAutoDailyToggle: (Boolean) -> Unit = {},
+    onGoogleDriveDeleteOldToggle: (Boolean) -> Unit = {},
+    onOpenBackupScreen: () -> Unit = {},
     onShowExtraReportDetailsToggle: (Boolean) -> Unit,
+    onShowDoubleEntryBalanceToggle: (Boolean) -> Unit = {},
     onLoadSampleData: () -> Unit,
     onClearAllData: () -> Unit,
     onOpenAbout: () -> Unit,
-    onSectionVisibilityChange: (AppSection, Boolean) -> Unit,
+    onDashboardTileVisibilityChange: (DashboardTile, Boolean) -> Unit = { _, _ -> },
     onShowAllSections: () -> Unit,
-    onBottomNavSectionToggle: (AppSection, Boolean) -> Unit = { _, _ -> },
-    onResetBottomNav: () -> Unit = {},
+    onToggleBottomNavSection: (AppSection, Boolean) -> Unit = { _, _ -> },
+    onResetBottomNavSections: () -> Unit = {},
     onNotify: (String, Boolean) -> Unit
 ) {
     val str = LocalAppStrings.current
@@ -165,6 +198,46 @@ fun SettingsScreen(
         inactiveBorderColor = hc.cardBorder
     )
 
+    val sq = uiState.screenSearchQuery.trim().lowercase()
+    val matchesSetting: (Array<out String>) -> Boolean = { labels ->
+        sq.isEmpty() || labels.any { it.lowercase().contains(sq) }
+    }
+    val showAboutCard = matchesSetting(arrayOf(str.aboutHubCardTitle, str.aboutHubCardDesc, str.openAboutHubBtn))
+    val showLangCard = matchesSetting(arrayOf(str.languageTitle, "العربية", "English", "Français"))
+    val showFontCard = matchesSetting(arrayOf(str.fontSettingsTitle, str.fontSizeLabel, str.fontStyleLabel))
+    val showAppearanceCard = matchesSetting(arrayOf(str.appearanceCurrencyBudget, str.appThemeLabel, str.colorThemeTitle, str.colorThemeDesc, str.currencySymbolLabel, str.monthlyBudgetLabel))
+    val showCategoryBudgetsCard = matchesSetting(arrayOf(str.categoryBudgetsSection, str.categoryLabel, str.categoryLimitLabel))
+    val showRecurringCard = matchesSetting(arrayOf(str.recurringBillsTitle, str.manageRecurringBtn))
+    val showCustomCatsCard = matchesSetting(arrayOf(str.customCategoriesTitle, str.customShopCatsLabel, str.customExpCatsLabel))
+    val showPinCard = matchesSetting(arrayOf(str.pinProtectionTitle, str.pinInputLabel, str.biometricTitle))
+    val showRemindersCard = matchesSetting(
+        arrayOf(
+            str.remindersAutoBackupTitle,
+            str.dueNotificationsTitle,
+            str.autoBackupTitle,
+            str.googleDriveTitle,
+            str.driveAutoDailyTitle,
+            str.driveDeleteOldTitle
+        )
+    )
+    val showReportDisplayCard = matchesSetting(arrayOf(str.reportDisplaySettingsTitle, str.showExtraReportDetailsTitle, str.showDoubleEntryTitle, str.showDoubleEntryDesc, str.pdfColorThemeTitle, str.pdfColorThemeDesc))
+    val showVisibilityCard = matchesSetting(
+        arrayOf(
+            str.homeIconsVisibilityTitle,
+            str.homeIconsVisibilityDesc,
+            str.sectionVisibilityTitle,
+            str.sectionVisibilityDesc,
+            str.bottomNavCustomizationTitle,
+            str.bottomNavCustomizationDesc
+        )
+    )
+    val showDataCard = matchesSetting(arrayOf(str.dataManagementTitle, str.sampleDataBtn, str.clearAllBtn))
+    val showDevCard = matchesSetting(arrayOf(str.devInfoTitle, "BM-SOFT"))
+    val hasAnySettingMatch = showAboutCard || showLangCard || showFontCard || showAppearanceCard ||
+        showCategoryBudgetsCard || showRecurringCard || showCustomCatsCard || showPinCard ||
+        showRemindersCard || showReportDisplayCard || showVisibilityCard ||
+        showDataCard || showDevCard
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -172,6 +245,36 @@ fun SettingsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "settings_search_bar") {
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically(animationSpec = spring()) + fadeIn(),
+                exit = shrinkVertically(animationSpec = spring()) + fadeOut()
+            ) {
+                CompactDateSearchBar(
+                    query = uiState.screenSearchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    datePreset = uiState.dateFilterPreset,
+                    specificDateIso = uiState.specificDateIso,
+                    onPresetChange = onDatePresetChange,
+                    onClearAll = onClearSearchAndDate,
+                    placeholder = str.searchScreenHint,
+                    testTagPrefix = "settings",
+                    onDismissSearch = onDismissSearch
+                )
+            }
+        }
+        if (!hasAnySettingMatch) {
+            item(key = "settings_empty_search") {
+                SectionCard {
+                    EmptyStateBox(
+                        icon = Icons.Rounded.Search,
+                        message = str.noSearchResults
+                    )
+                }
+            }
+        }
+        if (showAboutCard) {
         item {
             SectionCard(
                 title = str.aboutHubCardTitle,
@@ -201,7 +304,9 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
+        if (showLangCard) {
         item {
             SectionCard(
                 title = str.languageTitle,
@@ -227,7 +332,9 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
+        if (showFontCard) {
         item {
             val density = LocalDensity.current
             val currentScale = uiState.settings.fontScale
@@ -356,7 +463,9 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
+        if (showAppearanceCard) {
         item {
             SectionCard(title = str.appearanceCurrencyBudget) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -382,6 +491,105 @@ fun SettingsScreen(
                                     .testTag("theme_mode_${mode.lowercase()}")
                             ) {
                                 Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = hc.cardBorder)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = null,
+                            tint = hc.gold,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = str.colorThemeTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = hc.textPrimary
+                            )
+                            Text(
+                                text = str.colorThemeDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = hc.textSecondary
+                            )
+                        }
+                    }
+
+                    val activePalette = AppThemePalette.fromKey(uiState.settings.colorTheme)
+                    val paletteOptions = listOf(
+                        AppThemePalette.ROYAL_NAVY to str.themePaletteRoyalNavy,
+                        AppThemePalette.EMERALD_LUXE to str.themePaletteEmerald,
+                        AppThemePalette.SAPPHIRE_TECH to str.themePaletteSapphire,
+                        AppThemePalette.INDIGO_AMETHYST to str.themePaletteAmethyst,
+                        AppThemePalette.COPPER_BRONZE to str.themePaletteCopper,
+                        AppThemePalette.SLATE_TEAL to str.themePaletteTeal
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        paletteOptions.forEach { (pal, label) ->
+                            val isSelected = activePalette == pal
+                            Surface(
+                                onClick = { onColorThemeChange(pal.name) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) hc.goldBadgeBg else hc.surfaceElevated,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) hc.gold else hc.cardBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth(0.48f)
+                                    .heightIn(min = 52.dp)
+                                    .testTag("color_theme_${pal.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = pal.previewChrome,
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
+                                            modifier = Modifier.size(18.dp)
+                                        ) {}
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = pal.previewAccent,
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                                            modifier = Modifier.size(18.dp)
+                                        ) {}
+                                    }
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) hc.textPrimary else hc.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = hc.gold,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -450,7 +658,9 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
+        if (showCategoryBudgetsCard) {
         item {
             SectionCard(title = str.categoryBudgetsSection) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -528,7 +738,9 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
+        if (showRecurringCard) {
         item {
             SectionCard(
                 title = str.recurringBillsTitle,
@@ -558,7 +770,9 @@ fun SettingsScreen(
                 )
             }
         }
+        }
 
+        if (showCustomCatsCard) {
         item {
             SectionCard(title = str.customCategoriesTitle) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -632,7 +846,9 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
+        if (showPinCard) {
         item {
             SectionCard(title = str.pinProtectionTitle) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -732,7 +948,9 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
+        if (showRemindersCard) {
         item {
             SectionCard(title = str.remindersAutoBackupTitle) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -801,42 +1019,393 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("auto_backup_switch")
                         )
                     }
+
+                    HorizontalDivider(color = hc.cardBorder)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = str.driveAutoDailyTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = hc.textPrimary
+                            )
+                            Text(
+                                text = if (uiState.settings.googleDriveEmail.isNotBlank()) {
+                                    "${str.driveConnectedAsLabel}: ${uiState.settings.googleDriveEmail}"
+                                } else {
+                                    str.driveManageInBackupHint
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (uiState.settings.googleDriveEmail.isNotBlank()) hc.gold else hc.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.settings.googleDriveBackupEnabled,
+                            onCheckedChange = onGoogleDriveAutoDailyToggle,
+                            modifier = Modifier.testTag("settings_drive_auto_daily_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = str.driveDeleteOldTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = hc.textPrimary
+                            )
+                            Text(
+                                text = str.driveDeleteOldDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = hc.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.settings.googleDriveDeleteOldEnabled,
+                            onCheckedChange = onGoogleDriveDeleteOldToggle,
+                            modifier = Modifier.testTag("settings_drive_delete_old_switch")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenBackupScreen,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .testTag("settings_open_drive_backup_button")
+                    ) {
+                        Text(str.googleDriveTitle, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }
+        }
 
+        if (showReportDisplayCard) {
         item {
-            SectionCard(title = str.reportDisplaySettingsTitle) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            SectionCard(
+                title = str.reportDisplaySettingsTitle,
+                trailing = {
+                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = hc.gold)
+                }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = str.showExtraReportDetailsTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = hc.textPrimary
+                            )
+                            Text(
+                                text = str.showExtraReportDetailsDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = hc.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.settings.showExtraReportDetails,
+                            onCheckedChange = onShowExtraReportDetailsToggle,
+                            modifier = Modifier.testTag("show_extra_report_details_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = hc.cardBorder)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = str.showDoubleEntryTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = hc.textPrimary
+                            )
+                            Text(
+                                text = str.showDoubleEntryDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = hc.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.settings.showDoubleEntryBalance,
+                            onCheckedChange = onShowDoubleEntryBalanceToggle,
+                            modifier = Modifier.testTag("show_double_entry_balance_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = hc.cardBorder)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = str.showExtraReportDetailsTitle,
+                            text = str.pdfColorThemeTitle,
                             style = MaterialTheme.typography.titleSmall,
                             color = hc.textPrimary
                         )
                         Text(
-                            text = str.showExtraReportDetailsDesc,
+                            text = str.pdfColorThemeDesc,
                             style = MaterialTheme.typography.bodySmall,
                             color = hc.textSecondary
                         )
                     }
-                    Switch(
-                        checked = uiState.settings.showExtraReportDetails,
-                        onCheckedChange = onShowExtraReportDetailsToggle,
-                        modifier = Modifier.testTag("show_extra_report_details_switch")
+
+                    val activePdfTheme = PdfColorTheme.fromKey(uiState.settings.pdfColorTheme)
+                    val resolvedPdfSpec = StatementShareUtils.resolvePdfPalette(
+                        pdfColorTheme = uiState.settings.pdfColorTheme,
+                        appColorTheme = uiState.settings.colorTheme
                     )
+
+                    // Mini live PDF header & table preview
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, hc.cardBorder)
+                    ) {
+                        Column {
+                            Surface(
+                                color = Color(resolvedPdfSpec.primaryDarkInt),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${str.appName} · PDF",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = "BM-SOFT®",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(resolvedPdfSpec.accentLightInt)
+                                        )
+                                    }
+                                    androidx.compose.foundation.layout.Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(3.dp)
+                                            .background(Color(resolvedPdfSpec.accentColorInt))
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(resolvedPdfSpec.tableHeaderBgInt))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = str.colDateLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(resolvedPdfSpec.primaryColorInt)
+                                )
+                                Text(
+                                    text = str.colStatementLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(resolvedPdfSpec.primaryColorInt)
+                                )
+                                Text(
+                                    text = str.colBalanceLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(resolvedPdfSpec.primaryColorInt)
+                                )
+                            }
+                        }
+                    }
+
+                    val activeAppPal = AppThemePalette.fromKey(uiState.settings.colorTheme)
+                    val pdfOptions = listOf(
+                        PdfColorTheme.MATCH_APP to str.pdfThemeMatchApp,
+                        PdfColorTheme.CLASSIC_NAVY to str.pdfThemeClassicNavy,
+                        PdfColorTheme.EMERALD_FINANCE to str.pdfThemeEmerald,
+                        PdfColorTheme.ROYAL_SAPPHIRE to str.pdfThemeSapphire,
+                        PdfColorTheme.PURPLE_LUXURY to str.pdfThemePurple,
+                        PdfColorTheme.WARM_BURGUNDY to str.pdfThemeCopper,
+                        PdfColorTheme.MODERN_SLATE to str.pdfThemeCharcoal
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pdfOptions.forEach { (theme, label) ->
+                            val isSelected = activePdfTheme == theme
+                            val primarySwatch = if (theme == PdfColorTheme.MATCH_APP) {
+                                activeAppPal.previewChrome
+                            } else {
+                                theme.previewPrimary
+                            }
+                            val accentSwatch = if (theme == PdfColorTheme.MATCH_APP) {
+                                activeAppPal.previewAccent
+                            } else {
+                                theme.previewAccent
+                            }
+                            Surface(
+                                onClick = { onPdfColorThemeChange(theme.name) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) hc.goldBadgeBg else hc.surfaceElevated,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) hc.gold else hc.cardBorder
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("pdf_color_theme_${theme.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy((-5).dp)) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = primarySwatch,
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                                            modifier = Modifier.size(16.dp)
+                                        ) {}
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = accentSwatch,
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
+                                            modifier = Modifier.size(16.dp)
+                                        ) {}
+                                    }
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) hc.textPrimary else hc.textSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+
+        if (showVisibilityCard) {
+        item {
+            val toggleableTiles = listOf(
+                DashboardTile.NEW_PURCHASE to str.tileNewPurchase,
+                DashboardTile.NEW_PAYMENT to str.tileNewPayment,
+                DashboardTile.NEW_EXPENSE to str.tileNewExpense,
+                DashboardTile.NEW_DEBT to str.tileNewDebt,
+                DashboardTile.SHOPS to str.tileShops,
+                DashboardTile.OPERATIONS to str.tileOperations,
+                DashboardTile.CREDIT_PURCHASES to str.tileCreditPurchases,
+                DashboardTile.PAYMENTS_LOG to str.tilePaymentsLog,
+                DashboardTile.EXPENSES_LOG to str.tileExpensesLog,
+                DashboardTile.PERSONAL_DEBTS to str.tileDebts,
+                DashboardTile.DEBTS_OWED_TO_ME to str.tileDebtForYou,
+                DashboardTile.DEBTS_OWED_BY_ME to str.tileDebtOnYou,
+                DashboardTile.REPORTS to str.tileReports,
+                DashboardTile.SHOPPING_LIST to str.tileShopping,
+                DashboardTile.ANALYTICS to str.tileAnalytics,
+                DashboardTile.BACKUP to str.tileBackup,
+                DashboardTile.ABOUT to str.tileAbout,
+                DashboardTile.SETTINGS to str.tileSettings
+            )
+            SectionCard(
+                title = str.homeIconsVisibilityTitle,
+                trailing = if (uiState.settings.hiddenSections.isNotEmpty()) {
+                    {
+                        TextButton(
+                            onClick = onShowAllSections,
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .testTag("show_all_sections_button")
+                        ) {
+                            Text(
+                                text = str.showAllHomeIconsBtn,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = hc.gold,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                } else null
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = str.homeIconsVisibilityDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = hc.textSecondary
+                    )
+                    Text(
+                        text = str.settingsPinnedNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = hc.gold
+                    )
+                    HorizontalDivider(color = hc.cardBorder)
+                    toggleableTiles.forEachIndexed { idx, (tile, label) ->
+                        val isVisible = !tile.canHide || tile.name !in uiState.settings.hiddenSections
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isVisible) hc.textPrimary else hc.textSecondary,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            )
+                            Switch(
+                                checked = isVisible,
+                                enabled = tile.canHide,
+                                onCheckedChange = { checked -> onDashboardTileVisibilityChange(tile, checked) },
+                                modifier = Modifier.testTag("home_tile_visibility_switch_${tile.name.lowercase()}")
+                            )
+                        }
+                        if (idx < toggleableTiles.lastIndex) {
+                            HorizontalDivider(color = hc.cardBorder.copy(alpha = 0.5f))
+                        }
+                    }
                 }
             }
         }
 
         item {
-            val bottomNavOptions = listOf(
-                AppSection.TRANSACTIONS to str.navTransactions,
-                AppSection.PERSONAL_DEBTS to str.navPersonalDebtsShort,
+            val bottomNavCandidates = listOf(
+                AppSection.DASHBOARD to str.navDashboard,
+                AppSection.TRANSACTIONS to str.tileOperations,
+                AppSection.CREDIT_PURCHASES to str.tileCreditPurchases,
+                AppSection.PAYMENTS_LOG to str.tilePaymentsLog,
+                AppSection.EXPENSES_LOG to str.tileExpensesLog,
+                AppSection.PERSONAL_DEBTS to str.tileDebts,
+                AppSection.DEBTS_OWED_TO_ME to str.tileDebtForYou,
+                AppSection.DEBTS_OWED_BY_ME to str.tileDebtOnYou,
                 AppSection.REPORTS to str.navReports,
                 AppSection.SHOPPING_LIST to str.navShopping,
                 AppSection.ANALYTICS to str.navAnalytics,
@@ -844,14 +1413,13 @@ fun SettingsScreen(
                 AppSection.SETTINGS to str.navSettings,
                 AppSection.ABOUT to str.navAbout
             )
-            val currentBottom = uiState.settings.bottomNavSections
-            val isDefaultBottom = currentBottom == AppSettings.DEFAULT_BOTTOM_NAV_SECTIONS
+            val activeNavKeys = uiState.settings.bottomNavSections.toSet()
             SectionCard(
                 title = str.bottomNavCustomizationTitle,
-                trailing = if (!isDefaultBottom) {
+                trailing = if (uiState.settings.bottomNavSections != AppSettings.DEFAULT_BOTTOM_NAV_SECTIONS) {
                     {
                         TextButton(
-                            onClick = onResetBottomNav,
+                            onClick = onResetBottomNavSections,
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
                                 .testTag("reset_bottom_nav_button")
@@ -878,102 +1446,47 @@ fun SettingsScreen(
                         color = hc.gold
                     )
                     HorizontalDivider(color = hc.cardBorder)
-                    bottomNavOptions.forEachIndexed { idx, (sec, label) ->
-                        val isInBar = sec.name in currentBottom &&
-                            (sec == AppSection.SETTINGS || sec.name !in uiState.settings.hiddenSections)
+                    bottomNavCandidates.forEachIndexed { idx, (sec, label) ->
+                        val isHome = sec == AppSection.DASHBOARD
+                        val isChecked = isHome || sec.name in activeNavKeys
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = if (isInBar) hc.textPrimary else hc.textSecondary,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = 8.dp)
-                            )
+                            ) {
+                                RealisticSectionIcon(section = sec, size = 24.dp)
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (isChecked) hc.textPrimary else hc.textSecondary
+                                )
+                            }
                             Switch(
-                                checked = isInBar,
-                                onCheckedChange = { checked -> onBottomNavSectionToggle(sec, checked) },
+                                checked = isChecked,
+                                enabled = !isHome,
+                                onCheckedChange = { checked -> onToggleBottomNavSection(sec, checked) },
                                 modifier = Modifier.testTag("bottom_nav_switch_${sec.name.lowercase()}")
                             )
                         }
-                        if (idx < bottomNavOptions.lastIndex) {
+                        if (idx < bottomNavCandidates.lastIndex) {
                             HorizontalDivider(color = hc.cardBorder.copy(alpha = 0.5f))
                         }
                     }
                 }
             }
         }
-
-        item {
-            val toggleableSections = listOf(
-                AppSection.TRANSACTIONS to str.navTransactions,
-                AppSection.PERSONAL_DEBTS to str.personalDebtsTitle,
-                AppSection.SHOPPING_LIST to str.navShopping,
-                AppSection.REPORTS to str.navReports,
-                AppSection.ANALYTICS to str.navAnalytics,
-                AppSection.BACKUP to str.navBackup,
-                AppSection.ABOUT to str.navAbout
-            )
-            SectionCard(
-                title = str.sectionVisibilityTitle,
-                trailing = if (uiState.settings.hiddenSections.isNotEmpty()) {
-                    {
-                        TextButton(
-                            onClick = onShowAllSections,
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .testTag("show_all_sections_button")
-                        ) {
-                            Text(
-                                text = str.showAllSectionsBtn,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = hc.gold,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                } else null
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = str.sectionVisibilityDesc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = hc.textSecondary
-                    )
-                    HorizontalDivider(color = hc.cardBorder)
-                    toggleableSections.forEachIndexed { idx, (sec, label) ->
-                        val isVisible = sec.name !in uiState.settings.hiddenSections
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = if (isVisible) hc.textPrimary else hc.textSecondary,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp)
-                            )
-                            Switch(
-                                checked = isVisible,
-                                onCheckedChange = { checked -> onSectionVisibilityChange(sec, checked) },
-                                modifier = Modifier.testTag("section_visibility_switch_${sec.name.lowercase()}")
-                            )
-                        }
-                        if (idx < toggleableSections.lastIndex) {
-                            HorizontalDivider(color = hc.cardBorder.copy(alpha = 0.5f))
-                        }
-                    }
-                }
-            }
         }
 
+        if (showDataCard) {
         item {
             SectionCard(
                 title = str.dataManagementTitle,
@@ -1008,7 +1521,9 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
+        if (showDevCard) {
         item {
             SectionCard(title = str.devInfoTitle) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1058,6 +1573,7 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
         }
     }
 

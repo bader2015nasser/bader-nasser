@@ -15,10 +15,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import android.accounts.AccountManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -32,7 +34,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -53,12 +54,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -70,9 +74,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -99,6 +100,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -109,14 +111,17 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AppSettings
+import com.example.data.local.DebtDirection
 import com.example.data.util.AppLanguage
-import com.example.data.util.AppStrings
 import com.example.data.util.BiometricAuthHelper
+import com.example.data.util.DateFilterPreset
+import com.example.data.util.GoogleDriveBackupClient
 import com.example.data.util.LocalAppStrings
 import com.example.data.util.stringsForLanguage
 import com.example.ui.AppSection
 import com.example.ui.HesabUiState
 import com.example.ui.HesabViewModel
+import com.example.ui.QuickEntryKind
 import com.example.ui.UiEvent
 import com.example.ui.components.BmSoftBrandText
 import com.example.ui.components.HesabLogoMark
@@ -128,15 +133,20 @@ import com.example.ui.components.ReceiptViewerDialog
 import com.example.ui.screens.AboutGuideScreen
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.BackupScreen
+import com.example.ui.screens.CreditPurchasesLedgerScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.EntryDialogsHost
+import com.example.ui.screens.ExpensesLedgerScreen
+import com.example.ui.screens.OperationsLedgerScreen
+import com.example.ui.screens.PaymentsLedgerScreen
 import com.example.ui.screens.PersonalDebtsScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShoppingListScreen
-import com.example.ui.screens.TransactionsScreen
+import com.example.ui.screens.ShopsScreen
+import com.example.ui.theme.AppThemePalette
 import com.example.ui.theme.HesabAlBaytTheme
 import com.example.ui.theme.HesabTheme
-import com.example.ui.theme.NavyPrimary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -175,7 +185,8 @@ class MainActivity : FragmentActivity() {
 
             HesabAlBaytTheme(
                 darkTheme = useDarkTheme,
-                fontStyleMode = uiState.settings.fontStyleMode
+                fontStyleMode = uiState.settings.fontStyleMode,
+                palette = AppThemePalette.fromKey(uiState.settings.colorTheme)
             ) {
                 CompositionLocalProvider(
                     LocalDensity provides Density(baseDensity.density, effectiveFontScale),
@@ -203,11 +214,6 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-private data class NavDestination(
-    val section: AppSection,
-    val label: String
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HesabAlBaytApp(
@@ -221,55 +227,26 @@ fun HesabAlBaytApp(
 
     var dhikrDismissed by rememberSaveable { mutableStateOf(false) }
     var topMenuExpanded by remember { mutableStateOf(false) }
+    var openSearchScopes by rememberSaveable { mutableStateOf(listOf<String>()) }
+
+    val currentSearchScopeKey = uiState.currentSection.name
+    val topSearchExpanded = currentSearchScopeKey in openSearchScopes
+    val hasActiveFilterInScope = uiState.screenSearchQuery.isNotBlank() ||
+        uiState.dateFilterPreset != DateFilterPreset.ALL
+    val onToggleTopSearch: () -> Unit = {
+        openSearchScopes = if (topSearchExpanded) {
+            openSearchScopes - currentSearchScopeKey
+        } else {
+            openSearchScopes + currentSearchScopeKey
+        }
+    }
+    val onCloseCurrentSearch: () -> Unit = {
+        openSearchScopes = openSearchScopes - currentSearchScopeKey
+    }
 
     val showStartupDhikr = !dhikrDismissed &&
         uiState.initialLockChecked &&
         !uiState.isLocked
-
-    val hiddenSections = uiState.settings.hiddenSections
-    val bottomNavConfig = uiState.settings.bottomNavSections
-    val primaryNavItems = remember(str, hiddenSections, bottomNavConfig) {
-        val labelFor: (AppSection) -> String = { sec ->
-            when (sec) {
-                AppSection.DASHBOARD -> str.navDashboard
-                AppSection.TRANSACTIONS -> str.navTransactions
-                AppSection.PERSONAL_DEBTS -> str.navPersonalDebtsShort
-                AppSection.REPORTS -> str.navReports
-                AppSection.SHOPPING_LIST -> str.navShopping
-                AppSection.ANALYTICS -> str.navAnalyticsShort
-                AppSection.BACKUP -> str.navBackupShort
-                AppSection.SETTINGS -> str.navSettings
-                AppSection.ABOUT -> str.navAboutShort
-                AppSection.SHOPS -> str.navTransactions
-            }
-        }
-        AppSettings.sanitizeBottomNavSections(bottomNavConfig)
-            .mapNotNull { name -> runCatching { AppSection.valueOf(name) }.getOrNull() }
-            .filter { sec ->
-                sec != AppSection.SHOPS &&
-                    (sec == AppSection.DASHBOARD || sec == AppSection.SETTINGS || sec.name !in hiddenSections)
-            }
-            .map { sec -> NavDestination(sec, labelFor(sec)) }
-    }
-
-    val topMenuPrimaryItems = remember(str, hiddenSections) {
-        listOf(
-            NavDestination(AppSection.DASHBOARD, str.navDashboard),
-            NavDestination(AppSection.TRANSACTIONS, str.navTransactions),
-            NavDestination(AppSection.PERSONAL_DEBTS, str.personalDebtsTitle),
-            NavDestination(AppSection.SHOPPING_LIST, str.navShopping),
-            NavDestination(AppSection.REPORTS, str.navReports)
-        ).filter { it.section == AppSection.DASHBOARD || it.section.name !in hiddenSections }
-    }
-
-    val topMenuUtilityItems = remember(str, hiddenSections) {
-        listOf(
-            NavDestination(AppSection.ANALYTICS, str.navAnalytics),
-            NavDestination(AppSection.BACKUP, str.navBackup),
-            NavDestination(AppSection.ABOUT, str.navAbout),
-            NavDestination(AppSection.SETTINGS, str.navSettings)
-        ).filter { it.section == AppSection.SETTINGS || it.section.name !in hiddenSections }
-    }
 
     val coroutineScope = rememberCoroutineScope()
     var pendingExportFilePath by remember { mutableStateOf<String?>(null) }
@@ -307,6 +284,21 @@ fun HesabAlBaytApp(
                     viewModel.notifyMessage(str.exportCsvBtn, isError = true)
                 }
             }
+        }
+    }
+
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onDriveConsentResult(result.resultCode, result.data)
+    }
+
+    val googleAccountPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val selectedEmail = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+        if (!selectedEmail.isNullOrBlank()) {
+            viewModel.connectGoogleDrive(selectedEmail)
         }
     }
 
@@ -419,6 +411,24 @@ fun HesabAlBaytApp(
                         }
                     }
                 }
+                is UiEvent.RequestDriveConsent -> {
+                    runCatching {
+                        driveConsentLauncher.launch(
+                            IntentSenderRequest.Builder(event.pendingIntent.intentSender).build()
+                        )
+                    }.onFailure {
+                        viewModel.notifyMessage(str.driveAuthFailedMsg, isError = true)
+                    }
+                }
+                is UiEvent.RequestGoogleAccountPicker -> {
+                    runCatching {
+                        googleAccountPickerLauncher.launch(
+                            GoogleDriveBackupClient.buildGoogleAccountChooserIntent()
+                        )
+                    }.onFailure {
+                        viewModel.connectGoogleDrive(null)
+                    }
+                }
             }
         }
     }
@@ -429,82 +439,141 @@ fun HesabAlBaytApp(
         }
     }
 
-    val isSecondaryUtilityScreen =
-        uiState.currentSection == AppSection.SHOPPING_LIST ||
-            uiState.currentSection == AppSection.ANALYTICS ||
-            uiState.currentSection == AppSection.BACKUP ||
-            uiState.currentSection == AppSection.SETTINGS ||
-            uiState.currentSection == AppSection.ABOUT
+    val showBackButton = uiState.currentSection != AppSection.DASHBOARD
+    val topBarBg = hc.topBarBg
 
-    val topBarBg = if (hc.isDark) hc.bg else NavyPrimary
-    val navBarBg = if (hc.isDark) hc.card else MaterialTheme.colorScheme.surface
+    val visibleNavSections = remember(uiState.settings.bottomNavSections) {
+        AppSettings.sanitizeBottomNavSections(uiState.settings.bottomNavSections).mapNotNull { key ->
+            AppSection.entries.firstOrNull { it.name == key }
+        }
+    }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 840.dp
+        val darkNavBg = hc.navBarBg
 
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = hc.bg,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                topBar = {
-                    Column {
-                        TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = topBarBg,
-                                titleContentColor = Color(0xFFF8FAFC),
-                                navigationIconContentColor = Color(0xFFF8FAFC),
-                                actionIconContentColor = Color(0xFFF8FAFC)
-                            ),
-                            navigationIcon = {
-                                if (isSecondaryUtilityScreen) {
-                                    IconButton(
-                                        onClick = { viewModel.navigateTo(AppSection.DASHBOARD) },
-                                        modifier = Modifier.testTag("top_back_button")
-                                    ) {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.ArrowBack,
-                                            contentDescription = str.backToHome
-                                        )
-                                    }
-                                }
-                            },
-                            title = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = hc.bg,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (!useRail && visibleNavSections.isNotEmpty()) {
+                    HesabDarkBottomBar(
+                        sections = visibleNavSections,
+                        currentSection = uiState.currentSection,
+                        backgroundColor = darkNavBg,
+                        onSelectSection = { viewModel.navigateTo(it) },
+                        sectionLabel = { sec -> sectionShortLabel(sec, str) }
+                    )
+                }
+            },
+            topBar = {
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = topBarBg,
+                            titleContentColor = Color(0xFFF8FAFC),
+                            navigationIconContentColor = Color(0xFFF8FAFC),
+                            actionIconContentColor = Color(0xFFF8FAFC)
+                        ),
+                        navigationIcon = {
+                            if (showBackButton) {
+                                IconButton(
+                                    onClick = { viewModel.navigateTo(AppSection.DASHBOARD) },
+                                    modifier = Modifier.testTag("top_back_button")
                                 ) {
-                                    HesabLogoMark(size = 38.dp)
-                                    Column {
-                                        Text(
-                                            text = when (uiState.currentSection) {
-                                                AppSection.PERSONAL_DEBTS -> str.personalDebtsTitle
-                                                AppSection.SHOPPING_LIST -> str.navShopping
-                                                AppSection.ANALYTICS -> str.navAnalytics
-                                                AppSection.BACKUP -> str.navBackup
-                                                AppSection.SETTINGS -> str.navSettings
-                                                AppSection.ABOUT -> str.navAbout
-                                                else -> str.appName
-                                            },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFF8FAFC),
-                                            maxLines = 2
-                                        )
-                                        Text(
-                                            text = str.appTagline,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFFE2E8F0),
-                                            maxLines = 2
-                                        )
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = str.backToHome
+                                    )
+                                }
+                            }
+                        },
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                HesabLogoMark(size = 38.dp)
+                                Column {
+                                    Text(
+                                        text = when (uiState.currentSection) {
+                                            AppSection.SHOPS -> str.tileShops
+                                            AppSection.OPERATIONS, AppSection.TRANSACTIONS -> str.tileOperations
+                                            AppSection.CREDIT_PURCHASES -> str.tileCreditPurchases
+                                            AppSection.PAYMENTS_LOG -> str.tilePaymentsLog
+                                            AppSection.EXPENSES_LOG -> str.tileExpensesLog
+                                            AppSection.PERSONAL_DEBTS -> str.personalDebtsTitle
+                                            AppSection.DEBTS_OWED_TO_ME -> str.tileDebtForYou
+                                            AppSection.DEBTS_OWED_BY_ME -> str.tileDebtOnYou
+                                            AppSection.REPORTS -> str.navReports
+                                            AppSection.SHOPPING_LIST -> str.navShopping
+                                            AppSection.ANALYTICS -> str.navAnalytics
+                                            AppSection.BACKUP -> str.navBackup
+                                            AppSection.SETTINGS -> str.navSettings
+                                            AppSection.ABOUT -> str.navAbout
+                                            AppSection.DASHBOARD -> str.appName
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFF8FAFC),
+                                        maxLines = 2
+                                    )
+                                    Text(
+                                        text = str.appTagline,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFE2E8F0),
+                                        maxLines = 2
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            Row(
+                                modifier = Modifier.padding(end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val searchActive = topSearchExpanded || hasActiveFilterInScope
+                                Surface(
+                                    shape = RoundedCornerShape(11.dp),
+                                    color = if (searchActive) hc.gold.copy(alpha = 0.22f) else Color(0x1FFFFFFF),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (searchActive) hc.gold else Color(0x33FFFFFF)
+                                    )
+                                ) {
+                                    Box {
+                                        IconButton(
+                                            onClick = onToggleTopSearch,
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .testTag("top_search_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Search,
+                                                contentDescription = str.searchBtnLabel,
+                                                tint = if (searchActive) hc.gold else Color(0xFFF8FAFC),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        if (hasActiveFilterInScope && !topSearchExpanded) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(7.dp)
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(hc.gold)
+                                            )
+                                        }
                                     }
                                 }
-                            },
-                            actions = {
-                                Box(modifier = Modifier.padding(end = 4.dp)) {
+
+                                Box {
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(11.dp),
                                         color = if (topMenuExpanded) hc.gold.copy(alpha = 0.22f) else Color(0x1FFFFFFF),
                                         border = BorderStroke(
                                             1.dp,
@@ -513,12 +582,15 @@ fun HesabAlBaytApp(
                                     ) {
                                         IconButton(
                                             onClick = { topMenuExpanded = true },
-                                            modifier = Modifier.testTag("top_hidden_menu_button")
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .testTag("top_hidden_menu_button")
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Menu,
                                                 contentDescription = str.navSettings,
-                                                tint = if (topMenuExpanded) hc.gold else Color(0xFFF8FAFC)
+                                                tint = if (topMenuExpanded) hc.gold else Color(0xFFF8FAFC),
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
@@ -530,7 +602,7 @@ fun HesabAlBaytApp(
                                         shape = RoundedCornerShape(18.dp),
                                         border = BorderStroke(1.dp, hc.cardBorder),
                                         modifier = Modifier
-                                            .widthIn(min = 240.dp, max = 300.dp)
+                                            .widthIn(min = 220.dp, max = 280.dp)
                                             .testTag("top_hidden_menu")
                                     ) {
                                         Row(
@@ -553,81 +625,66 @@ fun HesabAlBaytApp(
                                         }
                                         HorizontalDivider(color = hc.cardBorder)
 
-                                        topMenuPrimaryItems.forEach { item ->
-                                            val isSelected = uiState.currentSection == item.section
+                                        if (uiState.currentSection != AppSection.DASHBOARD) {
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
-                                                        text = item.label,
+                                                        text = str.navDashboard,
                                                         style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (isSelected) hc.gold else hc.textPrimary
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = hc.textPrimary
                                                     )
                                                 },
                                                 leadingIcon = {
                                                     RealisticSectionIcon(
-                                                        section = item.section,
+                                                        section = AppSection.DASHBOARD,
                                                         size = 26.dp
                                                     )
                                                 },
-                                                trailingIcon = if (isSelected) {
-                                                    {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(8.dp)
-                                                                .clip(CircleShape)
-                                                                .background(hc.gold)
-                                                        )
-                                                    }
-                                                } else null,
                                                 onClick = {
                                                     topMenuExpanded = false
-                                                    viewModel.navigateTo(item.section)
+                                                    viewModel.navigateTo(AppSection.DASHBOARD)
                                                 },
                                                 modifier = Modifier
                                                     .heightIn(min = 48.dp)
-                                                    .testTag("menu_nav_${item.section.name.lowercase()}")
+                                                    .testTag("menu_nav_dashboard")
                                             )
                                         }
 
-                                        HorizontalDivider(color = hc.cardBorder)
-
-                                        topMenuUtilityItems.forEach { item ->
-                                            val isSelected = uiState.currentSection == item.section
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = item.label,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (isSelected) hc.gold else hc.textPrimary
+                                        val settingsSelected = uiState.currentSection == AppSection.SETTINGS
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = str.navSettings,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (settingsSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (settingsSelected) hc.gold else hc.textPrimary
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                RealisticSectionIcon(
+                                                    section = AppSection.SETTINGS,
+                                                    size = 26.dp
+                                                )
+                                            },
+                                            trailingIcon = if (settingsSelected) {
+                                                {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(hc.gold)
                                                     )
-                                                },
-                                                leadingIcon = {
-                                                    RealisticSectionIcon(
-                                                        section = item.section,
-                                                        size = 26.dp
-                                                    )
-                                                },
-                                                trailingIcon = if (isSelected) {
-                                                    {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(8.dp)
-                                                                .clip(CircleShape)
-                                                                .background(hc.gold)
-                                                        )
-                                                    }
-                                                } else null,
-                                                onClick = {
-                                                    topMenuExpanded = false
-                                                    viewModel.navigateTo(item.section)
-                                                },
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("menu_nav_${item.section.name.lowercase()}")
-                                            )
-                                        }
+                                                }
+                                            } else null,
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                viewModel.navigateTo(AppSection.SETTINGS)
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("menu_nav_settings")
+                                        )
 
                                         if (uiState.settings.pinCode.isNotEmpty()) {
                                             HorizontalDivider(color = hc.cardBorder)
@@ -653,212 +710,72 @@ fun HesabAlBaytApp(
                                     }
                                 }
                             }
-                        )
-                        if (hc.isDark) {
-                            HorizontalDivider(color = hc.cardBorder)
                         }
-                    }
-                },
-                bottomBar = {
-                    if (!useRail && primaryNavItems.size > 1) {
-                        val selectedLabelColor = if (hc.isDark) Color(0xFFFBBF24) else Color(0xFF153956)
-                        val unselectedLabelColor = if (hc.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
-                        val scrollableBar = primaryNavItems.size > 5
-                        Surface(
-                            color = navBarBg,
-                            tonalElevation = if (hc.isDark) 0.dp else 4.dp,
-                            shadowElevation = if (hc.isDark) 0.dp else 6.dp
-                        ) {
-                            Column {
-                                HorizontalDivider(color = hc.cardBorder)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .let { baseMod ->
-                                            if (scrollableBar) baseMod.horizontalScroll(rememberScrollState()) else baseMod
-                                        }
-                                        .windowInsetsPadding(WindowInsets.navigationBars)
-                                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    primaryNavItems.forEach { item ->
-                                        val isSelected = uiState.currentSection == item.section
-                                        val itemModifier = if (scrollableBar) {
-                                            Modifier.widthIn(min = 74.dp, max = 96.dp)
-                                        } else {
-                                            Modifier.weight(1f)
-                                        }
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                                            modifier = itemModifier
-                                                .heightIn(min = 58.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .clickable { viewModel.navigateTo(item.section) }
-                                                .padding(horizontal = 4.dp, vertical = 4.dp)
-                                                .testTag("bottom_nav_${item.section.name.lowercase()}")
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(
-                                                        if (isSelected) hc.gold.copy(alpha = 0.22f) else Color.Transparent
-                                                    )
-                                                    .padding(horizontal = 10.dp, vertical = 3.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                RealisticSectionIcon(
-                                                    section = item.section,
-                                                    size = if (isSelected) 30.dp else 27.dp
-                                                )
-                                            }
-                                            Text(
-                                                text = item.label,
-                                                fontSize = if (scrollableBar) 10.5.sp else 11.5.sp,
-                                                lineHeight = 13.5.sp,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                                color = if (isSelected) selectedLabelColor else unselectedLabelColor,
-                                                textAlign = TextAlign.Center,
-                                                maxLines = 2,
-                                                softWrap = true
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    )
+                    if (hc.isDark) {
+                        HorizontalDivider(color = hc.cardBorder)
                     }
                 }
-            ) { innerPadding ->
-                Row(
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .background(hc.bg)
+            ) {
+                if (useRail && visibleNavSections.isNotEmpty()) {
+                    HesabDarkSideRail(
+                        sections = visibleNavSections,
+                        currentSection = uiState.currentSection,
+                        backgroundColor = darkNavBg,
+                        onSelectSection = { viewModel.navigateTo(it) },
+                        sectionLabel = { sec -> sectionShortLabel(sec, str) }
+                    )
+                }
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    if (useRail) {
-                        NavigationRail(
-                            containerColor = navBarBg,
-                            modifier = Modifier.fillMaxHeight()
-                        ) {
-                            val selectedRailLabel = if (hc.isDark) Color(0xFFFBBF24) else Color(0xFF153956)
-                            val unselectedRailLabel = if (hc.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
-                            val railColors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = Color.Unspecified,
-                                selectedTextColor = selectedRailLabel,
-                                indicatorColor = hc.gold.copy(alpha = 0.22f),
-                                unselectedIconColor = Color.Unspecified,
-                                unselectedTextColor = unselectedRailLabel
-                            )
-                            primaryNavItems.forEach { item ->
-                                val isSelected = uiState.currentSection == item.section
-                                NavigationRailItem(
-                                    selected = isSelected,
-                                    onClick = { viewModel.navigateTo(item.section) },
-                                    colors = railColors,
-                                    icon = {
-                                        RealisticSectionIcon(
-                                            section = item.section,
-                                            size = if (isSelected) 30.dp else 27.dp
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = item.label,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 2
-                                        )
-                                    }
-                                )
-                            }
-                            Spacer(modifier = Modifier.weight(1f))
-                            val primarySet = primaryNavItems.map { it.section }.toSet()
-                            if (AppSection.SHOPPING_LIST !in primarySet && AppSection.SHOPPING_LIST.name !in hiddenSections) {
-                                NavigationRailItem(
-                                    selected = uiState.currentSection == AppSection.SHOPPING_LIST,
-                                    onClick = { viewModel.navigateTo(AppSection.SHOPPING_LIST) },
-                                    colors = railColors,
-                                    icon = { RealisticSectionIcon(AppSection.SHOPPING_LIST, size = 26.dp) },
-                                    label = { Text(str.navShopping, textAlign = TextAlign.Center, maxLines = 2) }
-                                )
-                            }
-                            if (AppSection.ANALYTICS !in primarySet && AppSection.ANALYTICS.name !in hiddenSections) {
-                                NavigationRailItem(
-                                    selected = uiState.currentSection == AppSection.ANALYTICS,
-                                    onClick = { viewModel.navigateTo(AppSection.ANALYTICS) },
-                                    colors = railColors,
-                                    icon = { RealisticSectionIcon(AppSection.ANALYTICS, size = 26.dp) },
-                                    label = { Text(str.navAnalyticsShort, textAlign = TextAlign.Center, maxLines = 2) }
-                                )
-                            }
-                            if (AppSection.ABOUT !in primarySet && AppSection.ABOUT.name !in hiddenSections) {
-                                NavigationRailItem(
-                                    selected = uiState.currentSection == AppSection.ABOUT,
-                                    onClick = { viewModel.navigateTo(AppSection.ABOUT) },
-                                    colors = railColors,
-                                    icon = { RealisticSectionIcon(AppSection.ABOUT, size = 26.dp) },
-                                    label = { Text(str.navAboutShort, textAlign = TextAlign.Center, maxLines = 2) }
-                                )
-                            }
-                            if (AppSection.BACKUP !in primarySet && AppSection.BACKUP.name !in hiddenSections) {
-                                NavigationRailItem(
-                                    selected = uiState.currentSection == AppSection.BACKUP,
-                                    onClick = { viewModel.navigateTo(AppSection.BACKUP) },
-                                    colors = railColors,
-                                    icon = { RealisticSectionIcon(AppSection.BACKUP, size = 26.dp) },
-                                    label = { Text(str.navBackupShort, textAlign = TextAlign.Center, maxLines = 2) }
-                                )
-                            }
-                            if (AppSection.SETTINGS !in primarySet) {
-                                NavigationRailItem(
-                                    selected = uiState.currentSection == AppSection.SETTINGS,
-                                    onClick = { viewModel.navigateTo(AppSection.SETTINGS) },
-                                    colors = railColors,
-                                    icon = { RealisticSectionIcon(AppSection.SETTINGS, size = 26.dp) },
-                                    label = { Text(str.navSettings, textAlign = TextAlign.Center, maxLines = 2) }
-                                )
-                            }
-                        }
-                    }
-
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
                             .fillMaxHeight()
-                            .background(hc.bg),
-                        contentAlignment = Alignment.TopCenter
+                            .widthIn(max = 920.dp)
+                            .fillMaxWidth()
                     ) {
-                        Column(
+                        Box(
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .widthIn(max = 920.dp)
+                                .weight(1f)
                                 .fillMaxWidth()
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                            ) {
-                                AnimatedContent(
-                                    targetState = uiState.currentSection,
-                                    transitionSpec = {
-                                        fadeIn(animationSpec = tween(220)) togetherWith
-                                            fadeOut(animationSpec = tween(160))
-                                    },
-                                    label = "section_transition"
-                                ) { section ->
-                                    MainContentRouter(
-                                        section = section,
-                                        uiState = uiState,
-                                        viewModel = viewModel
-                                    )
-                                }
+                            AnimatedContent(
+                                targetState = uiState.currentSection,
+                                transitionSpec = {
+                                    fadeIn(animationSpec = tween(220)) togetherWith
+                                        fadeOut(animationSpec = tween(160))
+                                },
+                                label = "section_transition"
+                            ) { section ->
+                                MainContentRouter(
+                                    section = section,
+                                    uiState = uiState,
+                                    viewModel = viewModel,
+                                    searchExpanded = topSearchExpanded,
+                                    onCloseSearch = onCloseCurrentSearch
+                                )
                             }
                         }
                     }
                 }
             }
         }
+
+        EntryDialogsHost(
+            uiState = uiState,
+            viewModel = viewModel
+        )
 
         uiState.viewingReceipt?.let { (receipt, titles) ->
             ReceiptViewerDialog(
@@ -1028,105 +945,167 @@ private fun StartupDhikrOverlay(
 private fun MainContentRouter(
     section: AppSection,
     uiState: HesabUiState,
-    viewModel: HesabViewModel
+    viewModel: HesabViewModel,
+    searchExpanded: Boolean,
+    onCloseSearch: () -> Unit
 ) {
     when (section) {
         AppSection.DASHBOARD -> DashboardScreen(
             uiState = uiState,
-            onOpenBackup = { viewModel.navigateTo(AppSection.BACKUP) },
-            onOpenAddShop = { viewModel.openAddShop() },
-            onOpenShops = { viewModel.navigateTo(AppSection.TRANSACTIONS) },
-            onOpenQuickTransaction = { viewModel.openQuickTransaction(it) },
-            onOpenAnalytics = { viewModel.navigateTo(AppSection.ANALYTICS) },
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
+            onNavigateSection = { viewModel.navigateTo(it) },
+            onOpenQuickEntry = { viewModel.openQuickEntryDialog(it) },
             onOpenShopStatement = { viewModel.openShopStatement(it) },
             onQuickPay = { viewModel.openQuickPay(it) },
-            onPostRecurring = { viewModel.postRecurringExpense(it) },
             onPostAllDueRecurring = { viewModel.postAllDueRecurring() },
-            onViewReceipt = { id, title, sub -> viewModel.openReceiptViewer(id, title, sub) },
-            onOpenSettings = { viewModel.navigateTo(AppSection.SETTINGS) },
-            onOpenTransactions = { viewModel.navigateTo(AppSection.TRANSACTIONS) },
-            onOpenPersonalDebts = { viewModel.navigateTo(AppSection.PERSONAL_DEBTS) }
+            onPreviewDashboardReport = { viewModel.previewSectionReport(AppSection.DASHBOARD) },
+            onPrintDashboardReport = { viewModel.printSectionReport(AppSection.DASHBOARD) },
+            onShareDashboardPdf = { viewModel.shareSectionReportPdf(AppSection.DASHBOARD) },
+            onShareDashboardText = { viewModel.shareSectionReportText(AppSection.DASHBOARD) }
         )
 
-        AppSection.SHOPS, AppSection.TRANSACTIONS -> TransactionsScreen(
+        AppSection.SHOPS -> ShopsScreen(
             uiState = uiState,
-            mediaStorage = viewModel.repository.mediaStorage,
-            onSelectTab = { viewModel.setTransactionTab(it) },
-            onSelectPurchaseShop = { viewModel.selectPurchaseShop(it) },
-            onSelectPaymentShop = { viewModel.selectPaymentShop(it) },
-            onQuickPayShop = { viewModel.openQuickPay(it) },
-            onOpenShopPurchases = { shopId, showHistoryFirst ->
-                viewModel.openPurchaseForShop(shopId, showHistoryFirst)
-            },
-            onSaveShop = { name, cat, phone, openRaw, due ->
-                viewModel.saveShop(name, cat, phone, openRaw, due)
-            },
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
+            onOpenAddShop = { viewModel.openAddShop() },
+            onNewInvoice = { viewModel.openPurchaseForShop(it, showHistoryFirst = false) },
             onEditShop = { viewModel.startEditShop(it) },
-            onCancelEditShop = { viewModel.cancelEditShop() },
             onDeleteShop = { viewModel.deleteShop(it) },
-            onAddShopCategory = { viewModel.addShopCategory(it) },
-            onOpenShopStatement = { viewModel.openShopStatement(it) },
+            onQuickPay = { viewModel.openQuickPay(it) },
+            onOpenStatement = { viewModel.openShopStatement(it) },
             onShareShop = { viewModel.shareShopSummary(it) },
-            onNotify = { msg, err -> viewModel.notifyMessage(msg, err) },
-            onConsumePrefilledPayShop = { viewModel.consumePrefilledPayShopId() },
-            onConsumePrefilledPurchaseDesc = { viewModel.consumePrefilledPurchaseDesc() },
-            onConsumePrefilledExpense = { viewModel.consumePrefilledExpense() },
-            onSavePurchase = { shopId, date, desc, amountRaw, paidRaw, removeExisting ->
-                viewModel.savePurchase(shopId, date, desc, amountRaw, paidRaw, removeExisting)
-            },
+            onPreviewReport = { viewModel.previewSectionReport(AppSection.SHOPS) },
+            onPrintReport = { viewModel.printSectionReport(AppSection.SHOPS) },
+            onSharePdf = { viewModel.shareSectionReportPdf(AppSection.SHOPS) },
+            onShareText = { viewModel.shareSectionReportText(AppSection.SHOPS) }
+        )
+
+        AppSection.OPERATIONS, AppSection.TRANSACTIONS -> OperationsLedgerScreen(
+            uiState = uiState,
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
+            onOpenQuickEntry = { viewModel.openQuickEntryDialog(it) },
+            onEditOperation = { kind, id -> viewModel.startEditOperationByKind(kind, id) },
+            onPayPurchase = { viewModel.payPurchaseById(it) },
+            onOpenShopStatement = { viewModel.openShopStatement(it) },
+            onViewReceipt = { id, title, sub -> viewModel.openReceiptViewer(id, title, sub) },
+            onDeleteOperation = { kind, id -> viewModel.deleteOperationByKind(kind, id) },
+            onLoadMore = { viewModel.loadMoreOperations() },
+            onPreviewReport = { viewModel.previewSectionReport(AppSection.OPERATIONS) },
+            onPrintReport = { viewModel.printSectionReport(AppSection.OPERATIONS) },
+            onSharePdf = { viewModel.shareSectionReportPdf(AppSection.OPERATIONS) },
+            onShareText = { viewModel.shareSectionReportText(AppSection.OPERATIONS) }
+        )
+
+        AppSection.CREDIT_PURCHASES -> CreditPurchasesLedgerScreen(
+            uiState = uiState,
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
+            onOpenAddPurchase = { viewModel.openQuickEntryDialog(QuickEntryKind.PURCHASE) },
+            onQuickPayShop = { viewModel.openQuickPay(it) },
             onEditPurchase = { viewModel.startEditPurchase(it) },
             onRepeatPurchase = { viewModel.repeatPurchase(it) },
-            onCancelEditPurchase = { viewModel.cancelEditPurchase() },
+            onOpenShopStatement = { viewModel.openShopStatement(it) },
+            onViewReceipt = { id, title, sub -> viewModel.openReceiptViewer(id, title, sub) },
             onDeletePurchase = { viewModel.deletePurchase(it) },
-            onSavePayment = { shopId, date, amountRaw, note, removeExisting ->
-                viewModel.savePayment(shopId, date, amountRaw, note, removeExisting)
-            },
+            onLoadMore = { viewModel.loadMorePurchases() },
+            onPreviewReport = { viewModel.previewSectionReport(AppSection.CREDIT_PURCHASES) },
+            onPrintReport = { viewModel.printSectionReport(AppSection.CREDIT_PURCHASES) },
+            onSharePdf = { viewModel.shareSectionReportPdf(AppSection.CREDIT_PURCHASES) },
+            onShareText = { viewModel.shareSectionReportText(AppSection.CREDIT_PURCHASES) }
+        )
+
+        AppSection.PAYMENTS_LOG -> PaymentsLedgerScreen(
+            uiState = uiState,
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
+            onOpenAddPayment = { viewModel.openQuickEntryDialog(QuickEntryKind.PAYMENT) },
             onEditPayment = { viewModel.startEditPayment(it) },
-            onCancelEditPayment = { viewModel.cancelEditPayment() },
+            onOpenShopStatement = { viewModel.openShopStatement(it) },
+            onViewReceipt = { id, title, sub -> viewModel.openReceiptViewer(id, title, sub) },
             onDeletePayment = { viewModel.deletePayment(it) },
-            onSaveExpense = { cat, date, desc, amountRaw, removeExisting ->
-                viewModel.saveExpense(cat, date, desc, amountRaw, removeExisting)
-            },
+            onLoadMore = { viewModel.loadMorePayments() },
+            onPreviewReport = { viewModel.previewSectionReport(AppSection.PAYMENTS_LOG) },
+            onPrintReport = { viewModel.printSectionReport(AppSection.PAYMENTS_LOG) },
+            onSharePdf = { viewModel.shareSectionReportPdf(AppSection.PAYMENTS_LOG) },
+            onShareText = { viewModel.shareSectionReportText(AppSection.PAYMENTS_LOG) }
+        )
+
+        AppSection.EXPENSES_LOG -> ExpensesLedgerScreen(
+            uiState = uiState,
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
+            onCategoryFilterChange = { viewModel.setExpensesCategoryFilter(it) },
+            onOpenAddExpense = { viewModel.openQuickEntryDialog(QuickEntryKind.EXPENSE) },
             onEditExpense = { viewModel.startEditExpense(it) },
             onRepeatExpense = { viewModel.repeatExpense(it) },
-            onCancelEditExpense = { viewModel.cancelEditExpense() },
+            onViewReceipt = { id, title, sub -> viewModel.openReceiptViewer(id, title, sub) },
             onDeleteExpense = { viewModel.deleteExpense(it) },
-            onAddExpenseCategory = { viewModel.addExpenseCategory(it) },
             onSaveRecurringExpense = { id, title, cat, amt, day, active ->
                 viewModel.saveRecurringExpense(id, title, cat, amt, day, active)
             },
             onToggleRecurringActive = { id, active -> viewModel.toggleRecurringActive(id, active) },
             onDeleteRecurringExpense = { viewModel.deleteRecurringExpense(it) },
             onPostRecurringExpense = { viewModel.postRecurringExpense(it) },
-            onAttachReceipt = { kind, uri -> viewModel.attachReceiptFromUri(kind, uri) },
-            onClearDraftReceipt = { viewModel.clearDraftReceipt(it) },
-            onViewReceipt = { id, title, sub -> viewModel.openReceiptViewer(id, title, sub) },
-            onPurchasesSearchChange = { viewModel.setPurchasesSearch(it) },
-            onPurchasesFilterChange = { viewModel.setPurchasesFilter(it) },
-            onPurchasesShopFilterChange = { viewModel.setPurchasesShopFilter(it) },
-            onLoadMorePurchases = { viewModel.loadMorePurchases() },
-            onPaymentsSearchChange = { viewModel.setPaymentsSearch(it) },
-            onPaymentsFilterChange = { viewModel.setPaymentsFilter(it) },
-            onLoadMorePayments = { viewModel.loadMorePayments() },
-            onExpensesSearchChange = { viewModel.setExpensesSearch(it) },
-            onExpensesFilterChange = { viewModel.setExpensesFilter(it) },
-            onExpensesCategoryFilterChange = { viewModel.setExpensesCategoryFilter(it) },
-            onLoadMoreExpenses = { viewModel.loadMoreExpenses() }
+            onLoadMore = { viewModel.loadMoreExpenses() },
+            onPreviewReport = { viewModel.previewSectionReport(AppSection.EXPENSES_LOG) },
+            onPrintReport = { viewModel.printSectionReport(AppSection.EXPENSES_LOG) },
+            onSharePdf = { viewModel.shareSectionReportPdf(AppSection.EXPENSES_LOG) },
+            onShareText = { viewModel.shareSectionReportText(AppSection.EXPENSES_LOG) }
         )
 
         AppSection.SHOPPING_LIST -> ShoppingListScreen(
             uiState = uiState,
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
             onAddItem = { name, qty, price -> viewModel.addShoppingItem(name, qty, price) },
             onToggleItem = { id, done -> viewModel.toggleShoppingItem(id, done) },
             onDeleteItem = { viewModel.deleteShoppingItem(it) },
             onTransferDoneToPurchase = { viewModel.transferDoneItemsToPurchase() },
             onClearDoneItems = { viewModel.clearDoneShoppingItems() },
-            onShareShoppingList = { viewModel.shareShoppingListText() }
+            onShareShoppingList = { viewModel.shareShoppingListText() },
+            onPreviewReport = { viewModel.previewSectionReport(AppSection.SHOPPING_LIST) },
+            onPrintReport = { viewModel.printSectionReport(AppSection.SHOPPING_LIST) },
+            onSharePdf = { viewModel.shareSectionReportPdf(AppSection.SHOPPING_LIST) },
+            onShareText = { viewModel.shareSectionReportText(AppSection.SHOPPING_LIST) }
         )
 
-        AppSection.PERSONAL_DEBTS -> PersonalDebtsScreen(
+        AppSection.PERSONAL_DEBTS, AppSection.DEBTS_OWED_TO_ME, AppSection.DEBTS_OWED_BY_ME -> PersonalDebtsScreen(
             uiState = uiState,
             mediaStorage = viewModel.repository.mediaStorage,
+            forcedDirection = when (section) {
+                AppSection.DEBTS_OWED_TO_ME -> DebtDirection.OWED_TO_ME
+                AppSection.DEBTS_OWED_BY_ME -> DebtDirection.OWED_BY_ME
+                else -> null
+            },
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
             onSavePersonalDebt = { name, phone, dir, cat, amtRaw, date, dueDate, notes, removeExisting ->
                 viewModel.savePersonalDebt(name, phone, dir, cat, amtRaw, date, dueDate, notes, removeExisting)
             },
@@ -1148,11 +1127,20 @@ private fun MainContentRouter(
             onAttachReceipt = { kind, uri -> viewModel.attachReceiptFromUri(kind, uri) },
             onClearDraftReceipt = { viewModel.clearDraftReceipt(it) },
             onViewReceipt = { id, title, sub -> viewModel.openReceiptViewer(id, title, sub) },
-            onNotify = { msg, err -> viewModel.notifyMessage(msg, err) }
+            onNotify = { msg, err -> viewModel.notifyMessage(msg, err) },
+            onPreviewReport = { viewModel.previewSectionReport(section) },
+            onPrintReport = { viewModel.printSectionReport(section) },
+            onSharePdf = { viewModel.shareSectionReportPdf(section) },
+            onShareText = { viewModel.shareSectionReportText(section) }
         )
 
         AppSection.REPORTS -> ReportsScreen(
             uiState = uiState,
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
             onReportTypeChange = { viewModel.setReportType(it) },
             onFromChange = { viewModel.setReportFrom(it) },
             onToChange = { viewModel.setReportTo(it) },
@@ -1169,19 +1157,34 @@ private fun MainContentRouter(
             onOpenAnalytics = { viewModel.navigateTo(AppSection.ANALYTICS) },
             onLoadMoreStatementRows = { viewModel.loadMoreStatementRows() },
             onLoadMoreReportRows = { viewModel.loadMoreReportRows() },
+            onToggleDoubleEntryBalance = { viewModel.setShowDoubleEntryBalance(it) },
             onViewReceipt = { id, title, sub -> viewModel.openReceiptViewer(id, title, sub) }
         )
 
         AppSection.ANALYTICS -> AnalyticsScreen(
             uiState = uiState,
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
             onQuickPay = { viewModel.openQuickPay(it) },
             onOpenShopStatement = { viewModel.openShopStatement(it) },
             onOpenReports = { viewModel.navigateTo(AppSection.REPORTS) },
-            onOpenSettings = { viewModel.navigateTo(AppSection.SETTINGS) }
+            onOpenSettings = { viewModel.navigateTo(AppSection.SETTINGS) },
+            onPreviewReport = { viewModel.previewSectionReport(AppSection.ANALYTICS) },
+            onPrintReport = { viewModel.printSectionReport(AppSection.ANALYTICS) },
+            onSharePdf = { viewModel.shareSectionReportPdf(AppSection.ANALYTICS) },
+            onShareText = { viewModel.shareSectionReportText(AppSection.ANALYTICS) }
         )
 
         AppSection.BACKUP -> BackupScreen(
             uiState = uiState,
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
             onCreateBackup = { alsoDownload, password, replaceOlder ->
                 viewModel.createBackup(alsoDownload, password, replaceOlder)
             },
@@ -1197,13 +1200,29 @@ private fun MainContentRouter(
             onDecryptAndPrepareRestore = { viewModel.decryptAndPrepareRestore(it) },
             onCancelEncryptedRestore = { viewModel.cancelEncryptedRestore() },
             onConfirmRestore = { viewModel.confirmRestore() },
-            onCancelRestore = { viewModel.cancelRestore() }
+            onCancelRestore = { viewModel.cancelRestore() },
+            onConnectGoogleDrive = { viewModel.connectGoogleDrive(null) },
+            onSwitchGoogleDriveAccount = { viewModel.requestSwitchGoogleDriveAccount() },
+            onDisconnectGoogleDrive = { viewModel.disconnectGoogleDrive() },
+            onGoogleDriveAutoDailyToggle = { viewModel.setGoogleDriveBackupEnabled(it) },
+            onGoogleDriveDeleteOldToggle = { viewModel.setGoogleDriveDeleteOldEnabled(it) },
+            onUploadToGoogleDriveNow = { viewModel.uploadBackupToGoogleDriveNow() },
+            onRefreshGoogleDriveBackups = { viewModel.refreshGoogleDriveBackups() },
+            onRestoreFromGoogleDrive = { viewModel.prepareRestoreFromGoogleDrive(it) },
+            onDeleteFromGoogleDrive = { viewModel.deleteGoogleDriveBackup(it) }
         )
 
         AppSection.SETTINGS -> SettingsScreen(
             uiState = uiState,
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
             onSaveGeneralSettings = { cur, budgetRaw -> viewModel.saveGeneralSettings(cur, budgetRaw) },
             onThemeModeChange = { viewModel.setThemeMode(it) },
+            onColorThemeChange = { viewModel.setColorTheme(it) },
+            onPdfColorThemeChange = { viewModel.setPdfColorTheme(it) },
             onLanguageCodeChange = { viewModel.setLanguageCode(it) },
             onFontScaleChange = { viewModel.setFontScale(it) },
             onFontStyleModeChange = { viewModel.setFontStyleMode(it) },
@@ -1222,18 +1241,30 @@ private fun MainContentRouter(
             onDisablePin = { viewModel.disablePinProtection() },
             onDueNotificationsToggle = { viewModel.setDueNotificationsEnabled(it) },
             onAutoDailyBackupToggle = { viewModel.setAutoDailyBackupEnabled(it) },
+            onGoogleDriveAutoDailyToggle = { viewModel.setGoogleDriveBackupEnabled(it) },
+            onGoogleDriveDeleteOldToggle = { viewModel.setGoogleDriveDeleteOldEnabled(it) },
+            onOpenBackupScreen = { viewModel.navigateTo(AppSection.BACKUP) },
             onShowExtraReportDetailsToggle = { viewModel.setShowExtraReportDetails(it) },
+            onShowDoubleEntryBalanceToggle = { viewModel.setShowDoubleEntryBalance(it) },
             onLoadSampleData = { viewModel.loadSampleData() },
             onClearAllData = { viewModel.clearAllData() },
             onOpenAbout = { viewModel.navigateTo(AppSection.ABOUT) },
-            onSectionVisibilityChange = { sec, visible -> viewModel.setSectionVisible(sec, visible) },
+            onDashboardTileVisibilityChange = { tile, visible -> viewModel.setDashboardTileVisible(tile, visible) },
             onShowAllSections = { viewModel.showAllSections() },
-            onBottomNavSectionToggle = { sec, visible -> viewModel.setBottomNavSectionVisible(sec, visible) },
-            onResetBottomNav = { viewModel.resetBottomNavSections() },
+            onToggleBottomNavSection = { sec, visible -> viewModel.setBottomNavSectionVisible(sec, visible) },
+            onResetBottomNavSections = { viewModel.resetBottomNavSections() },
             onNotify = { msg, err -> viewModel.notifyMessage(msg, err) }
         )
 
         AppSection.ABOUT -> AboutGuideScreen(
+            searchExpanded = searchExpanded,
+            onDismissSearch = onCloseSearch,
+            searchQuery = uiState.screenSearchQuery,
+            datePreset = uiState.dateFilterPreset,
+            specificDateIso = uiState.specificDateIso,
+            onSearchQueryChange = { viewModel.setScreenSearchQuery(it) },
+            onDatePresetChange = { preset, iso -> viewModel.setDateFilterPreset(preset, iso) },
+            onClearSearchAndDate = { viewModel.clearScreenSearchAndDate() },
             onOpenSettings = { viewModel.navigateTo(AppSection.SETTINGS) },
             onNotify = { msg, err -> viewModel.notifyMessage(msg, err) }
         )
@@ -1309,3 +1340,174 @@ private fun printPdfFile(context: Context, jobName: String, filePath: String) {
     }
     printManager.print(jobName, adapter, PrintAttributes.Builder().build())
 }
+
+private fun isSectionNavSelected(current: AppSection, target: AppSection): Boolean =
+    current == target ||
+        (target == AppSection.TRANSACTIONS && current == AppSection.OPERATIONS) ||
+        (target == AppSection.OPERATIONS && current == AppSection.TRANSACTIONS)
+
+private fun sectionShortLabel(section: AppSection, str: com.example.data.util.AppStrings): String = when (section) {
+    AppSection.DASHBOARD -> str.navDashboard
+    AppSection.SHOPS -> str.tileShops
+    AppSection.OPERATIONS, AppSection.TRANSACTIONS -> str.tileOperations
+    AppSection.CREDIT_PURCHASES -> str.tileCreditPurchases
+    AppSection.PAYMENTS_LOG -> str.tilePaymentsLog
+    AppSection.EXPENSES_LOG -> str.tileExpensesLog
+    AppSection.SHOPPING_LIST -> str.navShopping
+    AppSection.PERSONAL_DEBTS -> str.navPersonalDebtsShort
+    AppSection.DEBTS_OWED_TO_ME -> str.tileDebtForYou
+    AppSection.DEBTS_OWED_BY_ME -> str.tileDebtOnYou
+    AppSection.REPORTS -> str.navReports
+    AppSection.ANALYTICS -> str.navAnalyticsShort
+    AppSection.BACKUP -> str.navBackup
+    AppSection.SETTINGS -> str.navSettings
+    AppSection.ABOUT -> str.navAbout
+}
+
+@Composable
+private fun HesabDarkBottomBar(
+    sections: List<AppSection>,
+    currentSection: AppSection,
+    backgroundColor: Color,
+    onSelectSection: (AppSection) -> Unit,
+    sectionLabel: (AppSection) -> String
+) {
+    val hc = HesabTheme.colors
+    val scrollable = sections.size > 5
+    Surface(
+        color = backgroundColor,
+        tonalElevation = 0.dp,
+        shadowElevation = 10.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("bottom_nav_bar")
+    ) {
+        Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
+            HorizontalDivider(
+                color = hc.gold.copy(alpha = 0.32f),
+                thickness = 1.dp
+            )
+            val rowModifier = if (scrollable) {
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            }
+            Row(
+                modifier = rowModifier,
+                horizontalArrangement = if (scrollable) Arrangement.spacedBy(4.dp) else Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                sections.forEach { sec ->
+                    val selected = isSectionNavSelected(currentSection, sec)
+                    val label = sectionLabel(sec)
+                    val pillColor = if (selected) hc.gold.copy(alpha = 0.22f) else Color.Transparent
+                    val border = if (selected) BorderStroke(1.dp, hc.gold.copy(alpha = 0.50f)) else null
+                    val textColor = if (selected) hc.navBarSelectedText else Color(0xFFCBD5E1)
+                    Surface(
+                        onClick = { onSelectSection(sec) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = pillColor,
+                        border = border,
+                        modifier = Modifier
+                            .let { if (scrollable) it.widthIn(min = 72.dp, max = 96.dp) else it.weight(1f) }
+                            .heightIn(min = 58.dp)
+                            .testTag("bottom_nav_${sec.name.lowercase()}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            RealisticSectionIcon(section = sec, size = 24.dp)
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HesabDarkSideRail(
+    sections: List<AppSection>,
+    currentSection: AppSection,
+    backgroundColor: Color,
+    onSelectSection: (AppSection) -> Unit,
+    sectionLabel: (AppSection) -> String
+) {
+    val hc = HesabTheme.colors
+    Surface(
+        color = backgroundColor,
+        tonalElevation = 0.dp,
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(96.dp)
+            .testTag("side_nav_rail")
+    ) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                sections.forEach { sec ->
+                    val selected = isSectionNavSelected(currentSection, sec)
+                    val label = sectionLabel(sec)
+                    Surface(
+                        onClick = { onSelectSection(sec) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) hc.gold.copy(alpha = 0.22f) else Color.Transparent,
+                        border = if (selected) BorderStroke(1.dp, hc.gold.copy(alpha = 0.50f)) else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 58.dp)
+                            .testTag("rail_nav_${sec.name.lowercase()}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            RealisticSectionIcon(section = sec, size = 24.dp)
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) hc.navBarSelectedText else Color(0xFFCBD5E1),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(hc.gold.copy(alpha = 0.25f))
+            )
+        }
+    }
+}
+

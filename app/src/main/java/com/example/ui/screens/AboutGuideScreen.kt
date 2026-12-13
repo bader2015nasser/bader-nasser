@@ -3,6 +3,11 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,6 +43,7 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Policy
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -58,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,9 +82,12 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.util.AboutSectionItem
 import com.example.data.util.GuideStepItem
+import com.example.data.util.DateFilterPreset
 import com.example.data.util.LocalAppStrings
 import com.example.data.util.aboutContentFor
 import com.example.ui.components.BmSoftBrandText
+import com.example.ui.components.CompactDateSearchBar
+import com.example.ui.components.EmptyStateBox
 import com.example.ui.components.HesabLogoMark
 import com.example.ui.components.NoticeBanner
 import com.example.ui.components.NoticeTone
@@ -92,6 +102,14 @@ private enum class AboutFilter {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AboutGuideScreen(
+    searchExpanded: Boolean = false,
+    onDismissSearch: () -> Unit = {},
+    searchQuery: String = "",
+    datePreset: DateFilterPreset = DateFilterPreset.ALL,
+    specificDateIso: String = "",
+    onSearchQueryChange: (String) -> Unit = {},
+    onDatePresetChange: (DateFilterPreset, String) -> Unit = { _, _ -> },
+    onClearSearchAndDate: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onNotify: (String, Boolean) -> Unit
 ) {
@@ -100,13 +118,40 @@ fun AboutGuideScreen(
     val content = remember(str.lang) { aboutContentFor(str.lang) }
     val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf(AboutFilter.ALL) }
+    val aq = searchQuery.trim().lowercase()
 
-    val showWhatsNew = selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.WHATS_NEW
-    val showVision = selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.VISION
-    val showPrivacy = selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.PRIVACY
-    val showDisclaimer = selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.DISCLAIMER
-    val showGuide = selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.GUIDE
-    val showContact = selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.CONTACT
+    val filteredWhatsNew = remember(content.whatsNewItems, aq) {
+        if (aq.isEmpty()) content.whatsNewItems
+        else content.whatsNewItems.filter { it.title.lowercase().contains(aq) || it.description.lowercase().contains(aq) }
+    }
+    val filteredPrivacy = remember(content.privacyItems, aq) {
+        if (aq.isEmpty()) content.privacyItems
+        else content.privacyItems.filter { it.title.lowercase().contains(aq) || it.description.lowercase().contains(aq) }
+    }
+    val filteredDisclaimer = remember(content.disclaimerItems, aq) {
+        if (aq.isEmpty()) content.disclaimerItems
+        else content.disclaimerItems.filter { it.title.lowercase().contains(aq) || it.description.lowercase().contains(aq) }
+    }
+    val filteredGuideSteps = remember(content.guideSteps, aq) {
+        if (aq.isEmpty()) content.guideSteps
+        else content.guideSteps.filter {
+            it.title.lowercase().contains(aq) || it.summary.lowercase().contains(aq) || it.tip.lowercase().contains(aq)
+        }
+    }
+    val visionMatches = aq.isEmpty() || listOf(
+        content.brandTitle, content.brandSubtitle, content.sloganText, content.visionTitle, content.visionBody, content.missionTitle, content.missionBody
+    ).any { it.lowercase().contains(aq) }
+    val contactMatches = aq.isEmpty() || listOf(
+        str.devInfoTitle, "bm.2026.soft@gmail.com", "967717806060", "BM_2026_SOFT", "BM-SOFT"
+    ).any { it.lowercase().contains(aq) }
+
+    val showWhatsNew = (selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.WHATS_NEW) && filteredWhatsNew.isNotEmpty()
+    val showVision = (selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.VISION) && visionMatches
+    val showPrivacy = (selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.PRIVACY) && filteredPrivacy.isNotEmpty()
+    val showDisclaimer = (selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.DISCLAIMER) && filteredDisclaimer.isNotEmpty()
+    val showGuide = (selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.GUIDE) && filteredGuideSteps.isNotEmpty()
+    val showContact = (selectedFilter == AboutFilter.ALL || selectedFilter == AboutFilter.CONTACT) && contactMatches
+    val hasAnyAboutMatch = showWhatsNew || showVision || showPrivacy || showDisclaimer || showGuide || showContact
 
     LazyColumn(
         modifier = Modifier
@@ -116,6 +161,25 @@ fun AboutGuideScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item(key = "about_search_bar") {
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically(animationSpec = spring()) + fadeIn(),
+                exit = shrinkVertically(animationSpec = spring()) + fadeOut()
+            ) {
+                CompactDateSearchBar(
+                    query = searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    datePreset = datePreset,
+                    specificDateIso = specificDateIso,
+                    onPresetChange = onDatePresetChange,
+                    onClearAll = onClearSearchAndDate,
+                    placeholder = str.searchScreenHint,
+                    testTagPrefix = "about",
+                    onDismissSearch = onDismissSearch
+                )
+            }
+        }
         item {
             val filters = listOf(
                 AboutFilter.ALL to content.filterAll,
@@ -152,6 +216,17 @@ fun AboutGuideScreen(
                         modifier = Modifier
                             .heightIn(min = 46.dp)
                             .testTag("about_filter_${filter.name.lowercase()}")
+                    )
+                }
+            }
+        }
+
+        if (!hasAnyAboutMatch) {
+            item(key = "about_empty_search") {
+                SectionCard {
+                    EmptyStateBox(
+                        icon = Icons.Rounded.Search,
+                        message = str.noSearchResults
                     )
                 }
             }
@@ -355,14 +430,14 @@ fun AboutGuideScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = hc.textSecondary
                         )
-                        content.whatsNewItems.forEachIndexed { idx, item ->
+                        filteredWhatsNew.forEachIndexed { idx, item ->
                             AboutPolicyRow(
                                 icon = Icons.Rounded.NewReleases,
                                 iconBg = hc.goldBadgeBg,
                                 iconTint = hc.gold,
                                 item = item
                             )
-                            if (idx < content.whatsNewItems.lastIndex) {
+                            if (idx < filteredWhatsNew.lastIndex) {
                                 HorizontalDivider(color = hc.cardBorder)
                             }
                         }
@@ -396,14 +471,14 @@ fun AboutGuideScreen(
                             text = content.privacyIntro,
                             tone = NoticeTone.OK
                         )
-                        content.privacyItems.forEachIndexed { index, item ->
+                        filteredPrivacy.forEachIndexed { index, item ->
                             AboutPolicyRow(
                                 icon = privacyIcons.getOrElse(index) { Icons.Rounded.VerifiedUser },
                                 iconBg = hc.greenBadgeBg,
                                 iconTint = hc.green,
                                 item = item
                             )
-                            if (index < content.privacyItems.lastIndex) {
+                            if (index < filteredPrivacy.lastIndex) {
                                 HorizontalDivider(color = hc.cardBorder)
                             }
                         }
@@ -450,14 +525,14 @@ fun AboutGuideScreen(
                             text = content.acceptAcknowledgeLabel,
                             tone = NoticeTone.WARN
                         )
-                        content.disclaimerItems.forEachIndexed { index, item ->
+                        filteredDisclaimer.forEachIndexed { index, item ->
                             AboutPolicyRow(
                                 icon = if (index == 0) Icons.Rounded.Gavel else Icons.Rounded.Policy,
                                 iconBg = hc.goldBadgeBg,
                                 iconTint = hc.gold,
                                 item = item
                             )
-                            if (index < content.disclaimerItems.lastIndex) {
+                            if (index < filteredDisclaimer.lastIndex) {
                                 HorizontalDivider(color = hc.cardBorder)
                             }
                         }
@@ -484,7 +559,7 @@ fun AboutGuideScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = hc.textSecondary
                         )
-                        content.guideSteps.forEach { step ->
+                        filteredGuideSteps.forEach { step ->
                             GuideStepCard(step = step)
                         }
                     }

@@ -27,14 +27,21 @@ import com.example.data.local.ShopEntity
 import com.example.data.local.ShopPaymentAgg
 import com.example.data.local.ShopPurchaseAgg
 import com.example.data.local.ShoppingItemEntity
+import com.example.data.local.UnifiedOperationRow
 import com.example.data.util.AppStrings
 import com.example.data.util.BackupCrypto
 import com.example.data.util.BackupEngine
+import com.example.data.util.DoubleEntryEngine
+import com.example.data.util.DriveBackupFile
+import com.example.data.util.DriveUploadResult
 import com.example.data.util.FormatUtils
+import com.example.data.util.GoogleDriveBackupClient
 import com.example.data.util.MediaStorage
 import com.example.data.util.ParsedBackupData
 import com.example.data.util.SecurityUtils
 import com.example.data.util.StatementShareUtils
+import com.example.data.util.TrialBalanceReport
+import com.example.data.util.stringsForLanguage
 import com.example.ui.ExpenseCategoryBreakdown
 import com.example.ui.ReportCalculation
 import com.example.ui.ReportRow
@@ -107,6 +114,10 @@ class HesabRepository(private val context: Context) {
     fun observeShopPayments(shopId: String, limit: Int = 250): Flow<List<PaymentEntity>> =
         if (shopId.isBlank()) kotlinx.coroutines.flow.flowOf(emptyList()) else paymentDao.observeByShop(shopId, limit)
 
+    suspend fun getPurchaseById(id: String): PurchaseEntity? = purchaseDao.getById(id)
+    suspend fun getPaymentById(id: String): PaymentEntity? = paymentDao.getById(id)
+    suspend fun getExpenseById(id: String): ExpenseEntity? = expenseDao.getById(id)
+
     fun monthPurchaseTotalFlow(monthPrefix: String): Flow<Double> = purchaseDao.observeMonthTotal(monthPrefix)
     fun monthExpenseTotalFlow(monthPrefix: String): Flow<Double> = expenseDao.observeMonthTotal(monthPrefix)
     fun monthExpenseByCategoryFlow(monthPrefix: String): Flow<List<CategorySumTuple>> =
@@ -121,14 +132,16 @@ class HesabRepository(private val context: Context) {
         query: String,
         creditOnly: Boolean,
         withReceiptOnly: Boolean,
-        monthPrefix: String,
+        fromDate: String,
+        toDate: String,
         shopId: String,
         limit: Int
     ): Flow<List<PurchaseEntity>> = purchaseDao.observeFiltered(
         query = query.trim(),
         creditOnly = if (creditOnly) 1 else 0,
         withReceiptOnly = if (withReceiptOnly) 1 else 0,
-        monthPrefix = monthPrefix,
+        fromDate = fromDate,
+        toDate = toDate,
         shopId = shopId,
         limit = limit
     )
@@ -137,48 +150,78 @@ class HesabRepository(private val context: Context) {
         query: String,
         creditOnly: Boolean,
         withReceiptOnly: Boolean,
-        monthPrefix: String,
+        fromDate: String,
+        toDate: String,
         shopId: String
     ): Flow<FilteredSummary> = purchaseDao.observeFilteredSummary(
         query = query.trim(),
         creditOnly = if (creditOnly) 1 else 0,
         withReceiptOnly = if (withReceiptOnly) 1 else 0,
-        monthPrefix = monthPrefix,
+        fromDate = fromDate,
+        toDate = toDate,
         shopId = shopId
+    )
+
+    fun observeAllOperations(
+        query: String,
+        fromDate: String,
+        toDate: String,
+        limit: Int
+    ): Flow<List<UnifiedOperationRow>> = purchaseDao.observeAllOperations(
+        query = query.trim(),
+        fromDate = fromDate,
+        toDate = toDate,
+        limit = limit
+    )
+
+    fun observeAllOperationsCount(
+        query: String,
+        fromDate: String,
+        toDate: String
+    ): Flow<Int> = purchaseDao.observeAllOperationsCount(
+        query = query.trim(),
+        fromDate = fromDate,
+        toDate = toDate
     )
 
     fun observeFilteredPayments(
         query: String,
         withReceiptOnly: Boolean,
-        monthPrefix: String,
+        fromDate: String,
+        toDate: String,
         limit: Int
     ): Flow<List<PaymentEntity>> = paymentDao.observeFiltered(
         query = query.trim(),
         withReceiptOnly = if (withReceiptOnly) 1 else 0,
-        monthPrefix = monthPrefix,
+        fromDate = fromDate,
+        toDate = toDate,
         limit = limit
     )
 
     fun observeFilteredPaymentsSummary(
         query: String,
         withReceiptOnly: Boolean,
-        monthPrefix: String
+        fromDate: String,
+        toDate: String
     ): Flow<FilteredSummary> = paymentDao.observeFilteredSummary(
         query = query.trim(),
         withReceiptOnly = if (withReceiptOnly) 1 else 0,
-        monthPrefix = monthPrefix
+        fromDate = fromDate,
+        toDate = toDate
     )
 
     fun observeFilteredExpenses(
         query: String,
         withReceiptOnly: Boolean,
-        monthPrefix: String,
+        fromDate: String,
+        toDate: String,
         category: String,
         limit: Int
     ): Flow<List<ExpenseEntity>> = expenseDao.observeFiltered(
         query = query.trim(),
         withReceiptOnly = if (withReceiptOnly) 1 else 0,
-        monthPrefix = monthPrefix,
+        fromDate = fromDate,
+        toDate = toDate,
         category = category,
         limit = limit
     )
@@ -186,12 +229,14 @@ class HesabRepository(private val context: Context) {
     fun observeFilteredExpensesSummary(
         query: String,
         withReceiptOnly: Boolean,
-        monthPrefix: String,
+        fromDate: String,
+        toDate: String,
         category: String
     ): Flow<FilteredSummary> = expenseDao.observeFilteredSummary(
         query = query.trim(),
         withReceiptOnly = if (withReceiptOnly) 1 else 0,
-        monthPrefix = monthPrefix,
+        fromDate = fromDate,
+        toDate = toDate,
         category = category
     )
 
@@ -230,10 +275,15 @@ class HesabRepository(private val context: Context) {
                 val debtPayments = (allPayments[d.id] ?: emptyList())
                     .sortedWith(compareBy({ it.date }, { it.createdAt }))
                 val paidSum = FormatUtils.roundMoney(debtPayments.sumOf { it.amount })
-                val rem = FormatUtils.roundMoney((d.amount - paidSum).coerceAtLeast(0.0))
+                val rem = FormatUtils.roundMoney(d.amount - paidSum)
                 val isOwedToMe = d.direction == DebtDirection.OWED_TO_ME
                 val dirLabel = if (isOwedToMe) str.debtOwedToMe else str.debtOwedByMe
-                val detail = "${d.category} · ${str.totalPaidLabel}: ${FormatUtils.formatInputNumber(paidSum)} · ${str.remainingLabel}: ${FormatUtils.formatInputNumber(rem)}"
+                val remText = if (rem < -0.009) {
+                    "${FormatUtils.formatInputNumber(abs(rem))} (${str.overpaymentCreditLabel})"
+                } else {
+                    FormatUtils.formatInputNumber(rem)
+                }
+                val detail = "${d.category} · ${str.totalPaidLabel}: ${FormatUtils.formatInputNumber(paidSum)} · ${str.remainingLabel}: $remText"
                 val movements = debtPayments.map { p ->
                     StatementShareUtils.DebtMovementDetail(
                         date = p.date,
@@ -260,7 +310,7 @@ class HesabRepository(private val context: Context) {
             }
             allDebts.forEach { d ->
                 val paidSum = FormatUtils.roundMoney((allPayments[d.id] ?: emptyList()).sumOf { it.amount })
-                val rem = FormatUtils.roundMoney((d.amount - paidSum).coerceAtLeast(0.0))
+                val rem = FormatUtils.roundMoney(d.amount - paidSum)
                 if (d.direction == DebtDirection.OWED_TO_ME) {
                     owedToMeTotal += d.amount
                     owedToMeCollected += paidSum
@@ -687,7 +737,7 @@ class HesabRepository(private val context: Context) {
                                 val debtPays = (allPays[d.id] ?: emptyList())
                                     .sortedWith(compareBy({ it.date }, { it.createdAt }))
                                 val paidSum = FormatUtils.roundMoney(debtPays.sumOf { it.amount })
-                                val rem = FormatUtils.roundMoney((d.amount - paidSum).coerceAtLeast(0.0))
+                                val rem = FormatUtils.roundMoney(d.amount - paidSum)
                                 val noteInfo = "${d.personName} (${str.remainingLabel}: ${FormatUtils.formatInputNumber(rem)})"
                                 val mainRow = listOf(d.date, dirLabel, noteInfo, d.category, d.amount)
                                     .joinToString(",") { FormatUtils.csvCell(it) }
@@ -834,8 +884,10 @@ class HesabRepository(private val context: Context) {
     }
 
     suspend fun deletePurchase(purchase: PurchaseEntity) {
+        db.withTransaction {
+            purchaseDao.deleteById(purchase.id)
+        }
         purchase.receiptId?.let { deleteReceiptById(it) }
-        purchaseDao.deleteById(purchase.id)
     }
 
     suspend fun savePayment(
@@ -870,8 +922,10 @@ class HesabRepository(private val context: Context) {
     }
 
     suspend fun deletePayment(payment: PaymentEntity) {
+        db.withTransaction {
+            paymentDao.deleteById(payment.id)
+        }
         payment.receiptId?.let { deleteReceiptById(it) }
-        paymentDao.deleteById(payment.id)
     }
 
     suspend fun saveExpense(
@@ -906,8 +960,10 @@ class HesabRepository(private val context: Context) {
     }
 
     suspend fun deleteExpense(expense: ExpenseEntity) {
+        db.withTransaction {
+            expenseDao.deleteById(expense.id)
+        }
         expense.receiptId?.let { deleteReceiptById(it) }
-        expenseDao.deleteById(expense.id)
     }
 
     suspend fun savePersonalDebt(
@@ -984,8 +1040,10 @@ class HesabRepository(private val context: Context) {
     }
 
     suspend fun deletePersonalDebtPayment(payment: PersonalDebtPaymentEntity) {
+        db.withTransaction {
+            personalDebtPaymentDao.deleteById(payment.id)
+        }
         payment.receiptId?.let { deleteReceiptById(it) }
-        personalDebtPaymentDao.deleteById(payment.id)
     }
 
     suspend fun getReceiptById(id: String): ReceiptEntity? {
@@ -1147,6 +1205,16 @@ class HesabRepository(private val context: Context) {
         settingsStore.update { it.copy(themeMode = safe) }
     }
 
+    suspend fun setColorTheme(colorTheme: String) {
+        val safe = com.example.ui.theme.AppThemePalette.fromKey(colorTheme).name
+        settingsStore.update { it.copy(colorTheme = safe) }
+    }
+
+    suspend fun setPdfColorTheme(pdfColorTheme: String) {
+        val safe = com.example.ui.theme.PdfColorTheme.fromKey(pdfColorTheme).name
+        settingsStore.update { it.copy(pdfColorTheme = safe) }
+    }
+
     suspend fun setLanguageCode(languageCode: String) {
         val safe = if (languageCode in setOf("ar", "en", "fr")) languageCode else "ar"
         settingsStore.update { it.copy(languageCode = safe) }
@@ -1164,6 +1232,10 @@ class HesabRepository(private val context: Context) {
 
     suspend fun setShowExtraReportDetails(enabled: Boolean) {
         settingsStore.update { it.copy(showExtraReportDetails = enabled) }
+    }
+
+    suspend fun setShowDoubleEntryBalance(enabled: Boolean) {
+        settingsStore.update { it.copy(showDoubleEntryBalance = enabled) }
     }
 
     suspend fun setSectionVisible(sectionName: String, visible: Boolean) {
@@ -1224,6 +1296,61 @@ class HesabRepository(private val context: Context) {
 
     suspend fun setAutoDailyBackupEnabled(enabled: Boolean) {
         settingsStore.update { it.copy(autoDailyBackupEnabled = enabled) }
+    }
+
+    suspend fun setGoogleDriveBackupEnabled(enabled: Boolean) {
+        settingsStore.update { cur ->
+            cur.copy(
+                googleDriveBackupEnabled = enabled,
+                lastDriveSyncStatus = if (!enabled) "" else cur.lastDriveSyncStatus
+            )
+        }
+    }
+
+    suspend fun setGoogleDriveDeleteOldEnabled(enabled: Boolean) {
+        settingsStore.update { it.copy(googleDriveDeleteOldEnabled = enabled) }
+    }
+
+    suspend fun saveGoogleDriveConnection(
+        email: String,
+        folderId: String = "",
+        enableAutoUpload: Boolean? = null
+    ) {
+        val cleanEmail = SecurityUtils.sanitizeText(email.trim(), 120)
+        val cleanFolder = folderId.trim().takeIf { GoogleDriveBackupClient.isValidDriveId(it) }.orEmpty()
+        settingsStore.update { cur ->
+            val switchedAccount = cleanEmail.isNotBlank() &&
+                cur.googleDriveEmail.isNotBlank() &&
+                !cur.googleDriveEmail.equals(cleanEmail, ignoreCase = true)
+            cur.copy(
+                googleDriveEmail = cleanEmail.ifBlank { cur.googleDriveEmail },
+                googleDriveFolderId = when {
+                    cleanFolder.isNotBlank() -> cleanFolder
+                    switchedAccount -> ""
+                    else -> cur.googleDriveFolderId
+                },
+                googleDriveBackupEnabled = enableAutoUpload ?: cur.googleDriveBackupEnabled,
+                lastDriveSyncStatus = ""
+            )
+        }
+    }
+
+    suspend fun clearGoogleDriveConnection() {
+        GoogleDriveBackupClient.clearCredentialSession(context)
+        settingsStore.update { cur ->
+            cur.copy(
+                googleDriveBackupEnabled = false,
+                googleDriveEmail = "",
+                googleDriveFolderId = "",
+                lastDriveSyncStatus = ""
+            )
+        }
+    }
+
+    suspend fun setGoogleDriveSyncStatus(status: String) {
+        settingsStore.update {
+            it.copy(lastDriveSyncStatus = SecurityUtils.sanitizeText(status, 200))
+        }
     }
 
     suspend fun updateBackupEmail(email: String) {
@@ -1347,6 +1474,131 @@ class HesabRepository(private val context: Context) {
     suspend fun createAutoDailyBackupAndPruneOlder(): BackupRecordEntity? = withContext(Dispatchers.IO) {
         if (!hasAnyRecordsOnce()) return@withContext null
         createBackup(replaceOlderLocalCopies = true, markAsAutoDaily = true)
+    }
+
+    suspend fun uploadBackupToGoogleDrive(
+        accessToken: String,
+        deleteOlderBackups: Boolean,
+        markAsDaily: Boolean
+    ): DriveUploadResult = withContext(Dispatchers.IO) {
+        val initialSettings = settingsStore.getOnce()
+        val userInfo = runCatching { GoogleDriveBackupClient.fetchUserInfo(accessToken) }.getOrNull()
+
+        var tempStageFile: File? = null
+        val uploadFile: File = if (markAsDaily && !initialSettings.autoDailyBackupEnabled) {
+            val today = FormatUtils.todayISO()
+            val timePart = SimpleDateFormat("HH-mm", Locale.US).format(Date())
+            val stageDir = File(context.cacheDir, "drive_stage").apply { if (!exists()) mkdirs() }
+            val fileName = "hesab-albayt-daily-${today}_$timePart.json"
+            val target = SecurityUtils.resolveConfinedFile(stageDir, fileName)
+            val (streamed, _) = backupEngine.streamBackupToFile(
+                fileName = fileName,
+                settings = initialSettings,
+                fetchShopsBatch = { limit, offset -> shopDao.getBatch(limit, offset) },
+                fetchPurchasesBatch = { limit, offset -> purchaseDao.getBatch(limit, offset) },
+                fetchPaymentsBatch = { limit, offset -> paymentDao.getBatch(limit, offset) },
+                fetchExpensesBatch = { limit, offset -> expenseDao.getBatch(limit, offset) },
+                fetchShoppingBatch = { limit, offset -> shoppingListDao.getBatch(limit, offset) },
+                fetchRecurringAll = { recurringExpenseDao.getAllOnce() },
+                fetchBudgetsAll = { categoryBudgetDao.getAllOnce() },
+                fetchPersonalDebtsBatch = { limit, offset -> personalDebtDao.getBatch(limit, offset) },
+                fetchPersonalDebtPaymentsBatch = { limit, offset -> personalDebtPaymentDao.getBatch(limit, offset) },
+                fetchReceiptsBatch = { limit, offset -> receiptDao.getBatch(limit, offset) }
+            )
+            // Move into drive_stage so no unindexed local copy lingers in backupDir
+            streamed.copyTo(target, overwrite = true)
+            runCatching { streamed.delete() }
+            tempStageFile = target
+            target
+        } else {
+            val record = createBackup(
+                replaceOlderLocalCopies = markAsDaily,
+                markAsAutoDaily = markAsDaily
+            )
+            File(record.filePath)
+        }
+
+        try {
+            val result = GoogleDriveBackupClient.uploadBackupFile(
+                accessToken = accessToken,
+                cachedFolderId = initialSettings.googleDriveFolderId,
+                localFile = uploadFile,
+                deleteOlderBackups = deleteOlderBackups
+            )
+            val now = FormatUtils.nowISO()
+            val today = FormatUtils.todayISO()
+            settingsStore.update { cur ->
+                cur.copy(
+                    googleDriveEmail = userInfo?.email?.ifBlank { cur.googleDriveEmail } ?: cur.googleDriveEmail,
+                    googleDriveFolderId = result.folderId,
+                    lastDriveBackupAt = now,
+                    lastDriveBackupDate = today,
+                    lastDriveSyncStatus = ""
+                )
+            }
+            result
+        } finally {
+            runCatching { tempStageFile?.delete() }
+        }
+    }
+
+    suspend fun listGoogleDriveBackups(accessToken: String): List<DriveBackupFile> = withContext(Dispatchers.IO) {
+        val currentSettings = settingsStore.getOnce()
+        val userInfo = runCatching { GoogleDriveBackupClient.fetchUserInfo(accessToken) }.getOrNull()
+        val folderId = GoogleDriveBackupClient.ensureBackupFolder(accessToken, currentSettings.googleDriveFolderId)
+        val files = GoogleDriveBackupClient.listBackupFiles(accessToken, folderId)
+        settingsStore.update { cur ->
+            cur.copy(
+                googleDriveEmail = userInfo?.email?.ifBlank { cur.googleDriveEmail } ?: cur.googleDriveEmail,
+                googleDriveFolderId = folderId,
+                lastDriveSyncStatus = ""
+            )
+        }
+        files
+    }
+
+    suspend fun downloadDriveBackupToTempFile(accessToken: String, driveFile: DriveBackupFile): File =
+        withContext(Dispatchers.IO) {
+            val tempDir = File(context.cacheDir, "restore_stage").apply { if (!exists()) mkdirs() }
+            val safeFileName = "drive_${SecurityUtils.sanitizeSafeFileName(driveFile.name, "backup.json")}"
+            val tempFile = SecurityUtils.resolveConfinedFile(tempDir, safeFileName)
+            GoogleDriveBackupClient.downloadBackupFile(accessToken, driveFile.id, tempFile)
+            tempFile
+        }
+
+    suspend fun deleteGoogleDriveBackup(accessToken: String, fileId: String) = withContext(Dispatchers.IO) {
+        GoogleDriveBackupClient.deleteBackupFile(accessToken, fileId)
+    }
+
+    suspend fun performDailyGoogleDriveBackupIfDue(forceTodayCheck: Boolean = true): Boolean = withContext(Dispatchers.IO) {
+        val settings = settingsStore.getOnce()
+        if (!settings.googleDriveBackupEnabled || settings.googleDriveEmail.isBlank()) {
+            return@withContext false
+        }
+        if (!hasAnyRecordsOnce()) return@withContext false
+        val today = FormatUtils.todayISO()
+        if (forceTodayCheck && settings.lastDriveBackupDate == today) {
+            return@withContext false
+        }
+        val token = GoogleDriveBackupClient.getSilentAccessToken(context, settings.googleDriveEmail)
+        if (token.isNullOrBlank()) {
+            val str = stringsForLanguage(settings.languageCode)
+            settingsStore.update { it.copy(lastDriveSyncStatus = str.driveAuthFailedMsg) }
+            return@withContext false
+        }
+        return@withContext try {
+            uploadBackupToGoogleDrive(
+                accessToken = token,
+                deleteOlderBackups = settings.googleDriveDeleteOldEnabled,
+                markAsDaily = true
+            )
+            true
+        } catch (err: Exception) {
+            settingsStore.update {
+                it.copy(lastDriveSyncStatus = SecurityUtils.sanitizeText(err.localizedMessage ?: "Drive sync failed", 180))
+            }
+            false
+        }
     }
 
     suspend fun copyUriToTempBackupFile(uri: Uri): File = withContext(Dispatchers.IO) {
@@ -1473,6 +1725,13 @@ class HesabRepository(private val context: Context) {
                 biometricEnabled = cur.biometricEnabled && parsed.settings.pinCode.isNotEmpty(),
                 dueNotificationsEnabled = cur.dueNotificationsEnabled,
                 autoDailyBackupEnabled = cur.autoDailyBackupEnabled,
+                googleDriveBackupEnabled = cur.googleDriveBackupEnabled,
+                googleDriveDeleteOldEnabled = cur.googleDriveDeleteOldEnabled,
+                googleDriveEmail = cur.googleDriveEmail.ifBlank { parsed.settings.googleDriveEmail },
+                googleDriveFolderId = cur.googleDriveFolderId,
+                lastDriveBackupAt = cur.lastDriveBackupAt.ifBlank { parsed.settings.lastDriveBackupAt },
+                lastDriveBackupDate = cur.lastDriveBackupDate.ifBlank { parsed.settings.lastDriveBackupDate },
+                lastDriveSyncStatus = "",
                 backupEmail = parsed.settings.backupEmail.ifBlank { cur.backupEmail },
                 lastAutoBackupDate = cur.lastAutoBackupDate
             )
@@ -1652,5 +1911,22 @@ class HesabRepository(private val context: Context) {
         } else {
             settingsStore.update { AppSettings() }
         }
+    }
+
+    suspend fun buildCurrentTrialBalance(): TrialBalanceReport = withContext(Dispatchers.IO) {
+        val shops = shopDao.getAllOnce()
+        val purchases = purchaseDao.getAllOnce()
+        val payments = paymentDao.getAllOnce()
+        val expenses = expenseDao.getAllOnce()
+        val debts = personalDebtDao.getAllOnce()
+        val debtPayments = personalDebtPaymentDao.getAllOnce()
+        DoubleEntryEngine.buildTrialBalance(
+            shops = shops,
+            purchases = purchases,
+            payments = payments,
+            expenses = expenses,
+            personalDebts = debts,
+            personalDebtPayments = debtPayments
+        )
     }
 }

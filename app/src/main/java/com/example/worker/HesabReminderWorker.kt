@@ -49,6 +49,10 @@ class HesabReminderWorker(
             runCatching { repository.createAutoDailyBackupAndPruneOlder() }
         }
 
+        if (settings.googleDriveBackupEnabled && settings.googleDriveEmail.isNotBlank() && repository.hasAnyRecordsOnce()) {
+            runCatching { repository.performDailyGoogleDriveBackupIfDue(forceTodayCheck = true) }
+        }
+
         return Result.success()
     }
 

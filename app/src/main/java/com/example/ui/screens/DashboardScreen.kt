@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,8 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,671 +22,369 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.AddBusiness
-import androidx.compose.material.icons.rounded.EventRepeat
-import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Payments
-import androidx.compose.material.icons.rounded.Phone
-import androidx.compose.material.icons.rounded.Receipt
-import androidx.compose.material.icons.rounded.RequestQuote
-import androidx.compose.material.icons.rounded.ShoppingBag
-import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.local.RecurringExpenseEntity
+import com.example.data.local.DebtDirection
 import com.example.data.util.AppStrings
+import com.example.data.util.DateFilterPreset
 import com.example.data.util.FormatUtils
 import com.example.data.util.LocalAppStrings
 import com.example.ui.AppSection
+import com.example.ui.DashboardTile
 import com.example.ui.HesabUiState
-import com.example.ui.TransactionTab
+import com.example.ui.QuickEntryKind
 import com.example.ui.components.BmSoftBrandText
-import com.example.ui.components.EmptyStateBox
+import com.example.ui.components.CompactDateSearchBar
+import com.example.ui.components.LedgerExportActionBar
 import com.example.ui.components.NoticeBanner
 import com.example.ui.components.NoticeTone
-import com.example.ui.components.SectionCard
-import com.example.ui.components.StatusBadgePill
+import com.example.ui.components.RealisticTileIcon
+import com.example.ui.components.StatementRowAction
+import com.example.ui.components.StatementSummaryFooter
+import com.example.ui.components.StatementTableHeader
+import com.example.ui.components.StatementTableRow
 import com.example.ui.theme.HesabTheme
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+private enum class HomeTileGroup {
+    QUICK_ACTIONS,
+    SHOPS_LEDGERS,
+    PERSONAL_DEBTS,
+    REPORTS_TOOLS
+}
+
+private data class TileVisualSpec(
+    val tile: DashboardTile,
+    val group: HomeTileGroup,
+    val title: String,
+    val subtitleValue: String,
+    val accentColor: Color,
+    val valueColor: Color,
+    val onClick: () -> Unit
+)
+
 @Composable
 fun DashboardScreen(
     uiState: HesabUiState,
-    onOpenBackup: () -> Unit,
-    onOpenAddShop: () -> Unit,
-    onOpenShops: () -> Unit = onOpenAddShop,
-    onOpenQuickTransaction: (TransactionTab) -> Unit,
-    onOpenAnalytics: () -> Unit = {},
+    searchExpanded: Boolean = false,
+    onDismissSearch: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onDatePresetChange: (DateFilterPreset, String) -> Unit = { _, _ -> },
+    onClearSearchAndDate: () -> Unit = {},
+    onNavigateSection: (AppSection) -> Unit,
+    onOpenQuickEntry: (QuickEntryKind) -> Unit,
     onOpenShopStatement: (String) -> Unit,
     onQuickPay: (String) -> Unit,
-    onPostRecurring: (RecurringExpenseEntity) -> Unit,
     onPostAllDueRecurring: () -> Unit,
-    onViewReceipt: (String, String, String) -> Unit,
-    onOpenSettings: () -> Unit = {},
-    onOpenTransactions: () -> Unit = {},
-    onOpenPersonalDebts: () -> Unit = {}
+    onPreviewDashboardReport: () -> Unit = {},
+    onPrintDashboardReport: () -> Unit = {},
+    onShareDashboardPdf: () -> Unit = {},
+    onShareDashboardText: () -> Unit = {}
 ) {
     val str = LocalAppStrings.current
     val hc = HesabTheme.colors
     val context = LocalContext.current
     val cur = uiState.settings.currency
     val hidden = uiState.settings.hiddenSections
-    val owedShopsCount = remember(uiState.shopBalances) {
-        uiState.shopBalances.count { it.balance > 0.009 }
+
+    val netPersonal = remember(uiState.personalOwedToMeRemaining, uiState.personalOwedByMeRemaining) {
+        FormatUtils.roundMoney(uiState.personalOwedToMeRemaining - uiState.personalOwedByMeRemaining)
     }
-    val creditShopsCount = remember(uiState.shopBalances) {
-        uiState.shopBalances.count { it.balance < -0.009 }
+    val pendingShoppingCount = remember(uiState.shoppingList) {
+        uiState.shoppingList.count { !it.done }
     }
-    val topShopBalances = remember(uiState.shopBalances) {
-        uiState.shopBalances.sortedByDescending { it.balance }.take(3)
+
+    val q = uiState.screenSearchQuery.trim().lowercase()
+    val hasActiveFilter = q.isNotEmpty() || uiState.dateFilterPreset != DateFilterPreset.ALL
+    val (fromDate, toDate) = remember(uiState.dateFilterPreset, uiState.specificDateIso) {
+        FormatUtils.resolveDateRange(uiState.dateFilterPreset, uiState.specificDateIso)
     }
-    val topDueAlerts = remember(uiState.dueAlerts) {
-        uiState.dueAlerts.take(6)
+
+    val matchingOperations = remember(uiState.pagedOperations, hasActiveFilter) {
+        if (!hasActiveFilter) emptyList() else uiState.pagedOperations.take(15)
     }
-    val recentOps = remember(uiState.recentOperations) {
-        uiState.recentOperations.take(5)
+    val matchingShops = remember(uiState.shopBalances, q, fromDate, toDate, hasActiveFilter) {
+        if (!hasActiveFilter) emptyList()
+        else uiState.shopBalances.filter { sb ->
+            val matchText = q.isEmpty() ||
+                sb.shop.name.lowercase().contains(q) ||
+                sb.shop.category.lowercase().contains(q)
+            val matchDate = (fromDate.isBlank() && toDate.isBlank()) ||
+                FormatUtils.matchesDateRange(sb.shop.dueDate.ifBlank { sb.shop.createdAt.take(10) }, fromDate, toDate)
+            matchText && matchDate
+        }.take(6)
+    }
+    val matchingDebts = remember(uiState.personalDebtSummaries, q, fromDate, toDate, hasActiveFilter) {
+        if (!hasActiveFilter) emptyList()
+        else uiState.personalDebtSummaries.filter { s ->
+            val matchText = q.isEmpty() ||
+                s.debt.personName.lowercase().contains(q) ||
+                s.debt.category.lowercase().contains(q) ||
+                s.debt.notes.lowercase().contains(q)
+            val matchDate = FormatUtils.matchesDateRange(s.debt.date, fromDate, toDate)
+            matchText && matchDate
+        }.take(6)
+    }
+
+    val allTiles = remember(uiState, str, hc) {
+        buildTileSpecs(
+            uiState = uiState,
+            str = str,
+            netPersonal = netPersonal,
+            pendingShoppingCount = pendingShoppingCount,
+            onNavigateSection = onNavigateSection,
+            onOpenQuickEntry = onOpenQuickEntry,
+            positiveColor = hc.green,
+            negativeColor = hc.red,
+            goldColor = hc.gold,
+            neutralColor = hc.neutral
+        )
+    }
+    val visibleTiles = remember(allTiles, hidden, q) {
+        allTiles.filter { spec ->
+            val allowedBySettings = !spec.tile.canHide || spec.tile.name !in hidden
+            val matchesQuery = q.isEmpty() || spec.title.lowercase().contains(q)
+            allowedBySettings && matchesQuery
+        }
+    }
+
+    val groupedTiles = remember(visibleTiles, str, hc.gold) {
+        listOf(
+            Triple(HomeTileGroup.QUICK_ACTIONS, str.groupQuickActions, hc.gold),
+            Triple(HomeTileGroup.SHOPS_LEDGERS, str.groupShopsLedgers, Color(0xFF0EA5E9)),
+            Triple(HomeTileGroup.PERSONAL_DEBTS, str.groupPersonalDebts, Color(0xFF8B5CF6)),
+            Triple(HomeTileGroup.REPORTS_TOOLS, str.groupReportsTools, Color(0xFF10B981))
+        ).mapNotNull { (grp, title, accent) ->
+            val items = visibleTiles.filter { it.group == grp }
+            if (items.isEmpty()) null else Triple(title, accent, items)
+        }
     }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(hc.bg),
-        contentPadding = PaddingValues(16.dp),
+            .background(hc.bg)
+            .testTag("dashboard_hub_list"),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (uiState.showBackupWarning && AppSection.BACKUP.name !in hidden) {
-            item {
-                val warnText = if (uiState.settings.lastBackupAt.isNotBlank()) {
-                    str.backupWarnOverdue
-                } else {
-                    str.backupWarnNone
-                }
-                NoticeBanner(
-                    text = warnText,
-                    tone = NoticeTone.ERROR,
-                    actionLabel = str.navBackup,
-                    onAction = onOpenBackup
+        item(key = "dashboard_search") {
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically(animationSpec = spring()) + fadeIn(),
+                exit = shrinkVertically(animationSpec = spring()) + fadeOut()
+            ) {
+                CompactDateSearchBar(
+                    query = uiState.screenSearchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    datePreset = uiState.dateFilterPreset,
+                    specificDateIso = uiState.specificDateIso,
+                    onPresetChange = onDatePresetChange,
+                    onClearAll = onClearSearchAndDate,
+                    placeholder = str.searchScreenHint,
+                    testTagPrefix = "dashboard",
+                    onDismissSearch = onDismissSearch
                 )
             }
         }
 
-        item {
-            HeroDebtCard(
-                netDebt = uiState.netDebt,
-                currency = cur,
-                owedShopsCount = owedShopsCount,
-                creditShopsCount = creditShopsCount,
-                str = str
-            )
-        }
-
-        val hasAnyQuickAction = AppSection.TRANSACTIONS.name !in hidden ||
-            AppSection.PERSONAL_DEBTS.name !in hidden ||
-            AppSection.SHOPS.name !in hidden ||
-            AppSection.ANALYTICS.name !in hidden
-        if (hasAnyQuickAction) {
-            item {
-                QuickActionsStrip(
-                    str = str,
-                    hiddenSections = hidden,
-                    onOpenAddShop = onOpenAddShop,
-                    onOpenQuickTransaction = onOpenQuickTransaction,
-                    onOpenPersonalDebts = onOpenPersonalDebts,
-                    onOpenAnalytics = onOpenAnalytics
-                )
-            }
-        }
-
-        item {
-            StatsGrid(
-                str = str,
-                creditPurchases = FormatUtils.money(uiState.totalCreditPurchases, cur),
-                totalPayments = FormatUtils.money(uiState.totalPayments, cur),
-                totalExpenses = FormatUtils.money(uiState.totalExpenses, cur),
-                shopsSummary = "${uiState.shops.size} · ${FormatUtils.money(uiState.userCredit, cur)}",
-                userCreditPositive = uiState.userCredit > 0.009
-            )
-        }
-
-        if (AppSection.PERSONAL_DEBTS.name !in hidden) {
-            item {
-                SectionCard(
-                    title = str.personalDebtsTitle,
-                    trailing = {
-                        TextButton(
-                            onClick = onOpenPersonalDebts,
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .testTag("dashboard_open_personal_debts")
-                        ) {
-                        Text(
-                            text = str.viewAllBtn,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = hc.gold,
-                            fontWeight = FontWeight.Bold
+        if (hasActiveFilter) {
+            item(key = "dashboard_filtered_statement") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    StatementTableHeader()
+                    var rowIdx = 0
+                    matchingShops.forEach { sb ->
+                        val dateTxt = FormatUtils.formatPhoneDate(
+                            sb.shop.dueDate.ifBlank { sb.shop.createdAt.take(10) },
+                            context,
+                            str.lang.code
                         )
-                    }
-                }
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onOpenPersonalDebts),
-                        shape = RoundedCornerShape(12.dp),
-                        color = hc.redBadgeBg,
-                        border = BorderStroke(1.dp, hc.redBadgeBorder)
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text(
-                                text = str.netPersonalDebtOwedByMe,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = hc.red
-                            )
-                            Text(
-                                text = FormatUtils.money(uiState.personalOwedByMeRemaining, cur),
-                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.Bold,
-                                color = hc.red
-                            )
-                        }
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onOpenPersonalDebts),
-                        shape = RoundedCornerShape(12.dp),
-                        color = hc.greenBadgeBg,
-                        border = BorderStroke(1.dp, hc.greenBadgeBorder)
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text(
-                                text = str.netPersonalDebtOwedToMe,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = hc.green
-                            )
-                            Text(
-                                text = FormatUtils.money(uiState.personalOwedToMeRemaining, cur),
-                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.Bold,
-                                color = hc.green
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        }
-
-        if (uiState.dueRecurringBills.isNotEmpty()) {
-            item {
-                SectionCard(
-                    title = "${str.recurringDueTitle} (${uiState.dueRecurringBills.size})",
-                    trailing = {
-                        if (uiState.dueRecurringBills.size > 1) {
-                            FilledTonalButton(
-                                onClick = onPostAllDueRecurring,
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = hc.greenBadgeBg,
-                                    contentColor = hc.green
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.heightIn(min = 44.dp)
-                            ) {
-                                Text(str.postAll, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        uiState.dueRecurringBills.forEach { bill ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = hc.surfaceElevated,
-                                border = BorderStroke(1.dp, hc.goldBadgeBorder)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.EventRepeat,
-                                            contentDescription = null,
-                                            tint = hc.gold,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column {
-                                            Text(
-                                                text = bill.title,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = hc.textPrimary
-                                            )
-                                            Text(
-                                                text = buildAnnotatedString {
-                                                    append("${FormatUtils.expenseCategoryDisplay(bill.category)} · ")
-                                                    withStyle(SpanStyle(color = hc.red, fontWeight = FontWeight.Bold)) {
-                                                        append(FormatUtils.money(bill.amount, cur))
-                                                    }
-                                                    append(" · #${bill.dayOfMonth}")
-                                                },
-                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                                color = hc.textSecondary
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Button(
-                                        onClick = { onPostRecurring(bill) },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = hc.gold,
-                                            contentColor = hc.onGold
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier.heightIn(min = 44.dp)
-                                    ) {
-                                        Text(str.postNow, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (uiState.categoryBudgetStatuses.isNotEmpty()) {
-            item {
-                SectionCard(title = str.categoryBudgetsTitle) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        uiState.categoryBudgetStatuses.forEach { st ->
-                            val barColor = when {
-                                st.isOverBudget -> hc.red
-                                st.isNearLimit -> hc.gold
-                                else -> hc.green
-                            }
-                            val badgeBg = when {
-                                st.isOverBudget -> hc.redBadgeBg
-                                st.isNearLimit -> hc.goldBadgeBg
-                                else -> hc.greenBadgeBg
-                            }
-                            val badgeBorder = when {
-                                st.isOverBudget -> hc.redBadgeBorder
-                                st.isNearLimit -> hc.goldBadgeBorder
-                                else -> hc.greenBadgeBorder
-                            }
-                            val badgeFg = when {
-                                st.isOverBudget -> hc.red
-                                st.isNearLimit -> hc.gold
-                                else -> hc.green
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = FormatUtils.expenseCategoryDisplay(st.category),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = hc.textPrimary
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = buildAnnotatedString {
-                                                withStyle(
-                                                    SpanStyle(
-                                                        color = if (st.spentThisMonth > 0.009) hc.red else hc.textSecondary,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                ) {
-                                                    append(FormatUtils.money(st.spentThisMonth, cur))
-                                                }
-                                                append(" / ${FormatUtils.money(st.monthlyLimit, cur)}")
-                                            },
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                            color = hc.textSecondary
-                                        )
-                                        StatusBadgePill(
-                                            text = "${st.percent}%",
-                                            containerColor = badgeBg,
-                                            contentColor = badgeFg,
-                                            borderColor = badgeBorder
-                                        )
-                                    }
-                                }
-                                LinearProgressIndicator(
-                                    progress = { (st.percent / 100f).coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(RoundedCornerShape(8.dp)),
-                                    color = barColor,
-                                    trackColor = hc.surfaceElevated
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (AppSection.TRANSACTIONS.name !in hidden) {
-            item {
-                SectionCard(
-                    title = str.shopDebtSummary,
-                trailing = {
-                    if (uiState.shopBalances.isNotEmpty()) {
-                        TextButton(
-                            onClick = onOpenShops,
-                            modifier = Modifier.heightIn(min = 44.dp)
-                        ) {
-                            Text(
-                                text = "${str.viewAllBtn} (${uiState.shopBalances.size})",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = hc.gold,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            ) {
-                if (uiState.shopBalances.isEmpty()) {
-                    EmptyStateBox(
-                        icon = Icons.Rounded.Storefront,
-                        message = str.noShopsEmpty
-                    )
-                } else {
-                    topShopBalances.forEachIndexed { index, sb ->
                         val balColor = when {
                             sb.balance > 0.009 -> hc.red
                             sb.balance < -0.009 -> hc.green
                             else -> hc.neutral
                         }
-                        val statusLabel = when {
-                            sb.balance > 0.009 -> str.statusDebtOwed
-                            sb.balance < -0.009 -> str.statusCreditYours
-                            else -> str.statusSettled
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onOpenShopStatement(sb.shop.id) }
-                                .padding(vertical = 10.dp, horizontal = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${FormatUtils.shopCategoryEmoji(sb.shop.category)} ${sb.shop.name}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = hc.textPrimary
-                                )
-                                Text(
-                                    text = buildAnnotatedString {
-                                        withStyle(SpanStyle(color = hc.textSecondary)) {
-                                            append("${sb.shop.category} · ")
-                                        }
-                                        withStyle(SpanStyle(color = balColor, fontWeight = FontWeight.SemiBold)) {
-                                            append(statusLabel)
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            Text(
-                                text = FormatUtils.money(abs(sb.balance), cur),
-                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.Bold,
-                                color = balColor
-                            )
-                        }
-                        if (index < topShopBalances.lastIndex) {
-                            HorizontalDivider(color = hc.cardBorder)
-                        }
-                    }
-                }
-            }
-        }
-        }
-
-        item {
-            val budget = uiState.settings.monthlyBudget
-            val overBudget = budget > 0.0 && uiState.monthlySpend > budget
-            SectionCard(
-                title = str.monthlyBudgetTitle,
-                trailing = if (budget <= 0.0) {
-                    {
-                        Button(
-                            onClick = onOpenSettings,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = hc.gold,
-                                contentColor = hc.onGold
+                        StatementTableRow(
+                            dateText = dateTxt,
+                            statementTitle = sb.shop.name,
+                            statementSubtitle = str.tileShops,
+                            movementText = FormatUtils.money(sb.totalPurchases, cur),
+                            movementColor = hc.textSecondary,
+                            balanceText = FormatUtils.money(abs(sb.balance), cur),
+                            balanceColor = balColor,
+                            isOddRow = rowIdx++ % 2 == 1,
+                            actions = listOf(
+                                StatementRowAction(str.statementBtn, { onOpenShopStatement(sb.shop.id) }),
+                                StatementRowAction(str.payBtnLabel, { onQuickPay(sb.shop.id) })
                             ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.heightIn(min = 44.dp)
-                        ) {
-                            Text(str.setBudgetBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        }
+                            onRowClick = { onOpenShopStatement(sb.shop.id) }
+                        )
                     }
-                } else null
-            ) {
-                if (budget > 0.0) {
-                    val pct = ((uiState.monthlySpend / budget) * 100.0).roundToInt()
-                    Text(
-                        text = buildAnnotatedString {
-                            withStyle(
-                                SpanStyle(
-                                    color = if (uiState.monthlySpend > 0.009) hc.red else hc.textPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            ) {
-                                append(FormatUtils.money(uiState.monthlySpend, cur))
-                            }
-                            append(" / ${FormatUtils.money(budget, cur)} ($pct%)")
-                        },
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                        color = hc.textSecondary
-                    )
-                } else {
-                    Text(
-                        text = str.noMonthlyBudgetHint,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                        color = hc.textSecondary
-                    )
-                }
-                if (budget > 0.0) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LinearProgressIndicator(
-                        progress = { (uiState.budgetPercent / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(10.dp)),
-                        color = if (overBudget) hc.red else hc.green,
-                        trackColor = hc.surfaceElevated
+                    matchingDebts.forEach { s ->
+                        val dateTxt = FormatUtils.formatPhoneDate(s.debt.date, context, str.lang.code)
+                        val isToMe = s.debt.direction == DebtDirection.OWED_TO_ME
+                        val accent = if (isToMe) hc.green else hc.red
+                        StatementTableRow(
+                            dateText = dateTxt,
+                            statementTitle = s.debt.personName,
+                            statementSubtitle = if (isToMe) str.debtOwedToMe else str.debtOwedByMe,
+                            movementText = FormatUtils.money(s.debt.amount, cur),
+                            movementColor = hc.textSecondary,
+                            balanceText = FormatUtils.money(abs(s.remaining), cur),
+                            balanceColor = when {
+                                s.remaining < -0.009 -> hc.green
+                                s.remaining > 0.009 -> accent
+                                else -> hc.neutral
+                            },
+                            isOddRow = rowIdx++ % 2 == 1,
+                            actions = listOf(
+                                StatementRowAction(str.viewAllBtn, { onNavigateSection(AppSection.PERSONAL_DEBTS) })
+                            ),
+                            onRowClick = { onNavigateSection(AppSection.PERSONAL_DEBTS) }
+                        )
+                    }
+                    matchingOperations.forEach { op ->
+                        val dateTxt = FormatUtils.formatPhoneDate(op.date, context, str.lang.code)
+                        val isPayment = op.kind == "PAYMENT"
+                        val movColor = if (isPayment) hc.green else hc.red
+                        StatementTableRow(
+                            dateText = dateTxt,
+                            statementTitle = op.title,
+                            statementSubtitle = op.subTitle,
+                            movementText = "${if (isPayment) "+" else "-"}${FormatUtils.money(op.amount, cur)}",
+                            movementColor = movColor,
+                            balanceText = op.shopId?.let { id ->
+                                uiState.shopBalances.find { it.shop.id == id }?.let {
+                                    FormatUtils.money(abs(it.balance), cur)
+                                }
+                            } ?: "—",
+                            balanceColor = hc.textPrimary,
+                            isOddRow = rowIdx++ % 2 == 1,
+                            actions = listOf(
+                                StatementRowAction(str.tileOperations, { onNavigateSection(AppSection.OPERATIONS) })
+                            ),
+                            onRowClick = { onNavigateSection(AppSection.OPERATIONS) }
+                        )
+                    }
+                    StatementSummaryFooter(
+                        count = matchingShops.size + matchingDebts.size + matchingOperations.size,
+                        totalLabel = str.totalBalanceBottomLabel,
+                        totalValue = FormatUtils.money(abs(uiState.netDebt), cur),
+                        totalColor = if (uiState.netDebt > 0.009) hc.red else hc.green
                     )
                 }
             }
         }
 
-        if (AppSection.TRANSACTIONS.name !in hidden) {
-            item {
-                SectionCard(
-                    title = if (uiState.dueAlerts.size > 6) "${str.dueAlertsTitle} (6 / ${uiState.dueAlerts.size})" else str.dueAlertsTitle
-            ) {
-                if (uiState.dueAlerts.isEmpty()) {
-                    Text(
-                        text = str.noDueAlerts,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = hc.textSecondary
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        topDueAlerts.forEach { alert ->
-                            val sb = alert.shopBalance
-                            val d = alert.daysRemaining
-                            val timingText = str.daysTiming(d, FormatUtils.formatPhoneDate(sb.shop.dueDate, context, str.lang.code))
-                            val isOverdue = d < 0
-                            val bg = if (isOverdue) hc.redBadgeBg else hc.goldBadgeBg
-                            val border = if (isOverdue) hc.redBadgeBorder else hc.goldBadgeBorder
-                            val fg = if (isOverdue) hc.red else hc.gold
+        item(key = "dashboard_hero_summary") {
+            ModernOverviewBanner(
+                netShopDebt = uiState.netDebt,
+                netPersonalDebt = netPersonal,
+                currency = cur,
+                str = str
+            )
+        }
 
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = bg,
-                                border = BorderStroke(1.dp, border)
+        item(key = "dashboard_export_bar") {
+            LedgerExportActionBar(
+                onPreviewPdf = onPreviewDashboardReport,
+                onPrint = onPrintDashboardReport,
+                onSharePdf = onShareDashboardPdf,
+                onShareText = onShareDashboardText,
+                testTagPrefix = "dashboard"
+            )
+        }
+
+        if (uiState.dueRecurringBills.isNotEmpty()) {
+            item(key = "dashboard_recurring_notice") {
+                NoticeBanner(
+                    text = "${str.recurringDueTitle} (${uiState.dueRecurringBills.size})",
+                    tone = NoticeTone.WARN,
+                    actionLabel = str.postAll,
+                    onAction = onPostAllDueRecurring
+                )
+            }
+        }
+
+        item(key = "dashboard_hub_groups") {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val cols = when {
+                    maxWidth >= 840.dp -> 5
+                    maxWidth >= 580.dp -> 4
+                    else -> 3
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    groupedTiles.forEach { (groupTitle, accent, items) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+                                Text(
+                                    text = groupTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = hc.textPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    color = accent.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(999.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = sb.shop.name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = hc.textPrimary
-                                            )
-                                            Text(
-                                                text = timingText,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = fg
-                                            )
-                                        }
-                                        Text(
-                                            text = FormatUtils.money(sb.balance, cur),
-                                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                                            fontWeight = FontWeight.Bold,
-                                            color = hc.red
+                                    Text(
+                                        text = "${items.size}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            val rows = items.chunked(cols)
+                            rows.forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowItems.forEach { spec ->
+                                        HomeHubTileCard(
+                                            spec = spec,
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            onClick = { onQuickPay(sb.shop.id) },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = hc.gold,
-                                                contentColor = hc.onGold
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                            modifier = Modifier.heightIn(min = 44.dp)
-                                        ) {
-                                            Text(str.quickPay, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                        }
-                                        if (sb.shop.phone.isNotBlank()) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    runCatching {
-                                                        context.startActivity(
-                                                            Intent(
-                                                                Intent.ACTION_DIAL,
-                                                                Uri.fromParts("tel", sb.shop.phone.trim(), null)
-                                                            )
-                                                        )
-                                                    }
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                modifier = Modifier.heightIn(min = 44.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.Phone, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(str.call, style = MaterialTheme.typography.labelMedium)
-                                            }
-                                            val waUrl = FormatUtils.buildWhatsAppUrl(
-                                                sb.shop.phone,
-                                                str.whatsAppReminder(
-                                                    sb.shop.name,
-                                                    FormatUtils.money(sb.balance, cur),
-                                                    sb.shop.dueDate
-                                                )
-                                            )
-                                            if (waUrl != null) {
-                                                FilledTonalButton(
-                                                    onClick = {
-                                                        runCatching {
-                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)))
-                                                        }
-                                                    },
-                                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                                        containerColor = hc.greenBadgeBg,
-                                                        contentColor = hc.green
-                                                    ),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                    modifier = Modifier.heightIn(min = 44.dp)
-                                                ) {
-                                                    Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text(str.whatsapp, style = MaterialTheme.typography.labelMedium)
-                                                }
-                                            }
-                                        }
+                                    repeat(cols - rowItems.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
                             }
@@ -693,479 +393,374 @@ fun DashboardScreen(
                 }
             }
         }
-        }
 
-        if (AppSection.TRANSACTIONS.name !in hidden) {
-            item {
-                SectionCard(
-                    title = str.recentOpsTitle,
-                trailing = {
-                    if (uiState.recentOperations.isNotEmpty()) {
-                        TextButton(
-                            onClick = onOpenTransactions,
-                            modifier = Modifier.heightIn(min = 44.dp)
-                        ) {
-                            Text(
-                                text = str.viewAllOpsBtn,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = hc.gold,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            ) {
-                if (recentOps.isEmpty()) {
-                    EmptyStateBox(
-                        icon = Icons.AutoMirrored.Rounded.ReceiptLong,
-                        message = str.noRecentOps
-                    )
-                } else {
-                    recentOps.forEachIndexed { index, op ->
-                        val dateText = FormatUtils.formatPhoneDate(op.date, context, str.lang.code, op.date)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = op.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = hc.textPrimary
-                                )
-                                Text(
-                                    text = "$dateText · ${op.subtitle}",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                    color = hc.textSecondary
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (op.receiptId != null) {
-                                    FilledTonalButton(
-                                        onClick = { onViewReceipt(op.receiptId, op.title, op.date) },
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = hc.greenBadgeBg,
-                                            contentColor = hc.green
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.heightIn(min = 40.dp)
-                                    ) {
-                                        Text(str.receiptShort, style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                                Text(
-                                    text = "${op.sign}${FormatUtils.money(op.amount, cur)}",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (op.isPositive) hc.green else hc.red
-                                )
-                            }
-                        }
-                        if (index < recentOps.lastIndex) {
-                            HorizontalDivider(color = hc.cardBorder)
-                        }
-                    }
-                }
-            }
-        }
-        }
-
-        item {
+        item(key = "dashboard_footer_brand") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.Center
             ) {
-                BmSoftBrandText(
-                    prefix = "${str.appName} · ",
-                    fontSize = 12.sp
-                )
+                BmSoftBrandText(prefix = "${str.appName} · ", fontSize = 12.sp)
             }
         }
     }
 }
 
 @Composable
-private fun QuickActionsStrip(
-    str: AppStrings,
-    hiddenSections: Set<String>,
-    onOpenAddShop: () -> Unit,
-    onOpenQuickTransaction: (TransactionTab) -> Unit,
-    onOpenPersonalDebts: () -> Unit,
-    onOpenAnalytics: () -> Unit
-) {
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        if (AppSection.TRANSACTIONS.name !in hiddenSections) {
-            item {
-                QuickActionChip(
-                    label = str.quickPurchase,
-                    icon = Icons.Rounded.ShoppingBag,
-                    onClick = { onOpenQuickTransaction(TransactionTab.PURCHASES) },
-                    isPrimary = true,
-                    testTag = "quick_add_purchase"
-                )
-            }
-            item {
-                QuickActionChip(
-                    label = str.quickPayment,
-                    icon = Icons.Rounded.Payments,
-                    onClick = { onOpenQuickTransaction(TransactionTab.PAYMENTS) },
-                    isPrimary = false,
-                    testTag = "quick_add_payment"
-                )
-            }
-            item {
-                QuickActionChip(
-                    label = str.quickExpense,
-                    icon = Icons.Rounded.Receipt,
-                    onClick = { onOpenQuickTransaction(TransactionTab.EXPENSES) },
-                    isPrimary = false,
-                    testTag = "quick_add_expense"
-                )
-            }
-        }
-        if (AppSection.PERSONAL_DEBTS.name !in hiddenSections) {
-            item {
-                QuickActionChip(
-                    label = str.navPersonalDebtsShort,
-                    icon = Icons.Rounded.RequestQuote,
-                    onClick = onOpenPersonalDebts,
-                    isPrimary = false,
-                    testTag = "quick_open_personal_debts"
-                )
-            }
-        }
-        if (AppSection.TRANSACTIONS.name !in hiddenSections) {
-            item {
-                QuickActionChip(
-                    label = str.quickShop,
-                    icon = Icons.Rounded.AddBusiness,
-                    onClick = onOpenAddShop,
-                    isPrimary = false,
-                    testTag = "quick_add_shop"
-                )
-            }
-        }
-        if (AppSection.ANALYTICS.name !in hiddenSections) {
-            item {
-                QuickActionChip(
-                    label = str.navAnalyticsShort,
-                    icon = Icons.Rounded.Insights,
-                    onClick = onOpenAnalytics,
-                    isPrimary = false,
-                    testTag = "quick_open_analytics"
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickActionChip(
-    label: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    isPrimary: Boolean,
-    testTag: String
-) {
-    val hc = HesabTheme.colors
-    if (isPrimary) {
-        Button(
-            onClick = onClick,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = hc.gold,
-                contentColor = hc.onGold
-            ),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag(testTag)
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        }
-    } else {
-        FilledTonalButton(
-            onClick = onClick,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = hc.card,
-                contentColor = hc.textPrimary
-            ),
-            border = BorderStroke(1.dp, hc.cardBorder),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag(testTag)
-        ) {
-            Icon(icon, contentDescription = null, tint = hc.gold, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun HeroDebtCard(
-    netDebt: Double,
+private fun ModernOverviewBanner(
+    netShopDebt: Double,
+    netPersonalDebt: Double,
     currency: String,
-    owedShopsCount: Int,
-    creditShopsCount: Int,
     str: AppStrings
 ) {
     val hc = HesabTheme.colors
-    val statusText = when {
-        netDebt > 0.009 -> str.statusDebtOwed
-        netDebt < -0.009 -> str.statusCreditYours
-        else -> str.statusSettled
+    val shopColor = when {
+        netShopDebt > 0.009 -> hc.red
+        netShopDebt < -0.009 -> hc.green
+        else -> hc.gold
     }
-    val statusBg = when {
-        netDebt > 0.009 -> if (hc.isDark) Color(0x26EF4444) else hc.redBadgeBg
-        netDebt < -0.009 -> hc.greenBadgeBg
-        else -> hc.neutralBadgeBg
+    val personalColor = when {
+        netPersonalDebt > 0.009 -> hc.green
+        netPersonalDebt < -0.009 -> hc.red
+        else -> hc.gold
     }
-    val statusBorder = when {
-        netDebt > 0.009 -> if (hc.isDark) Color(0x4DEF4444) else hc.redBadgeBorder
-        netDebt < -0.009 -> hc.greenBadgeBorder
-        else -> hc.neutralBadgeBorder
-    }
-    val statusFg = when {
-        netDebt > 0.009 -> if (hc.isDark) Color(0xFFFCA5A5) else hc.red
-        netDebt < -0.009 -> hc.green
-        else -> hc.neutral
-    }
-
-    val cardBgBrush = if (hc.isDark) {
-        Brush.linearGradient(colors = listOf(Color(0xFF132238), Color(0xFF1E293B)))
-    } else {
-        Brush.linearGradient(colors = listOf(Color(0xFFFFFBEB), Color(0xFFFEF3C7)))
-    }
-    val cardBorderColor = if (hc.isDark) Color(0x59E5B54B) else Color(0xFFE5B54B)
-    val titleColor = if (hc.isDark) Color(0xFFF8FAFC) else Color(0xFF1E293B)
-    val amountColor = when {
-        netDebt < -0.009 -> hc.green
-        netDebt > 0.009 -> hc.red
-        else -> if (hc.isDark) Color(0xFFFFFFFF) else Color(0xFF1E293B)
-    }
-    val subTextColor = if (hc.isDark) hc.gold else Color(0xFF92400E)
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("hero_debt_card"),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, cardBorderColor),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+        colors = CardDefaults.cardColors(containerColor = hc.card),
+        border = BorderStroke(1.dp, hc.goldBadgeBorder)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(cardBgBrush)
-                .drawBehind {
-                    val center = Offset(size.width * 0.08f, size.height * 0.1f)
-                    drawCircle(
-                        color = hc.gold.copy(alpha = if (hc.isDark) 0.10f else 0.16f),
-                        radius = 85.dp.toPx(),
-                        center = center,
-                        style = Stroke(width = 1.5.dp.toPx())
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            hc.gold.copy(alpha = 0.09f),
+                            hc.card,
+                            hc.card
+                        )
                     )
-                    drawCircle(
-                        color = hc.gold.copy(alpha = if (hc.isDark) 0.04f else 0.07f),
-                        radius = 120.dp.toPx(),
-                        center = center,
-                        style = Stroke(width = 18.dp.toPx())
-                    )
-                }
-                .padding(18.dp)
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = str.heroDebtTitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = titleColor,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    StatusBadgePill(
-                        text = statusText,
-                        containerColor = statusBg,
-                        contentColor = statusFg,
-                        borderColor = statusBorder
-                    )
-                }
-
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = FormatUtils.money(abs(netDebt), currency),
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 30.sp,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    fontWeight = FontWeight.Bold,
-                    color = amountColor
+                    text = str.shopDebtSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = hc.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = str.heroDebtSub,
-                    fontSize = 12.sp,
-                    color = subTextColor
+                    text = FormatUtils.money(abs(netShopDebt), currency),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = shopColor
                 )
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    HeroPill(
-                        label = "${str.owedShopsCountLabel}: ",
-                        countText = "$owedShopsCount",
-                        countColor = if (owedShopsCount > 0) hc.red else null
-                    )
-                    HeroPill(
-                        label = "${str.creditShopsCountLabel}: ",
-                        countText = "$creditShopsCount",
-                        countColor = if (creditShopsCount > 0) hc.green else null
-                    )
-                }
+                Text(
+                    text = when {
+                        netShopDebt > 0.009 -> str.statusDebtOwed
+                        netShopDebt < -0.009 -> str.statusCreditYours
+                        else -> str.statusSettled
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = shopColor.copy(alpha = 0.85f)
+                )
             }
-        }
-    }
-}
 
-@Composable
-private fun HeroPill(label: String, countText: String, countColor: Color? = null) {
-    val hc = HesabTheme.colors
-    val baseColor = if (hc.isDark) Color(0xFFF8FAFC) else Color(0xFF1E293B)
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (hc.isDark) Color(0xFF1A2A3E) else Color(0xFFFFFFFF),
-        border = BorderStroke(1.dp, if (hc.isDark) Color(0xFF2B3F56) else Color(0xFFE5B54B))
-    ) {
-        Text(
-            text = buildAnnotatedString {
-                append(label)
-                withStyle(
-                    SpanStyle(
-                        color = countColor ?: baseColor,
-                        fontWeight = FontWeight.Bold
-                    )
-                ) {
-                    append(countText)
-                }
-            },
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = baseColor,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-        )
-    }
-}
+            Box(
+                modifier = Modifier
+                    .size(width = 1.dp, height = 40.dp)
+                    .background(hc.cardBorder)
+            )
 
-@Composable
-private fun StatsGrid(
-    str: AppStrings,
-    creditPurchases: String,
-    totalPayments: String,
-    totalExpenses: String,
-    shopsSummary: String,
-    userCreditPositive: Boolean
-) {
-    val hc = HesabTheme.colors
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val isWide = maxWidth >= 600.dp
-        if (isWide) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.End
             ) {
-                StatTile(str.statCreditPurchases, creditPurchases, valueColor = hc.red, modifier = Modifier.weight(1f))
-                StatTile(str.statPayments, totalPayments, valueColor = hc.green, modifier = Modifier.weight(1f))
-                StatTile(str.statCashExpenses, totalExpenses, valueColor = hc.red, modifier = Modifier.weight(1f))
-                StatTile(str.statShopsCredit, shopsSummary, valueColor = if (userCreditPositive) hc.green else hc.textPrimary, modifier = Modifier.weight(1f))
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StatTile(str.statCreditPurchases, creditPurchases, valueColor = hc.red, modifier = Modifier.weight(1f))
-                    StatTile(str.statPayments, totalPayments, valueColor = hc.green, modifier = Modifier.weight(1f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StatTile(str.statCashExpenses, totalExpenses, valueColor = hc.red, modifier = Modifier.weight(1f))
-                    StatTile(str.statShopsCredit, shopsSummary, valueColor = if (userCreditPositive) hc.green else hc.textPrimary, modifier = Modifier.weight(1f))
-                }
+                Text(
+                    text = str.tileDebts,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = hc.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = FormatUtils.money(abs(netPersonalDebt), currency),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = personalColor
+                )
+                Text(
+                    text = when {
+                        netPersonalDebt > 0.009 -> str.tileDebtForYou
+                        netPersonalDebt < -0.009 -> str.tileDebtOnYou
+                        else -> str.statusSettled
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = personalColor.copy(alpha = 0.85f)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun StatTile(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    valueColor: Color = HesabTheme.colors.textPrimary
+private fun HomeHubTileCard(
+    spec: TileVisualSpec,
+    modifier: Modifier = Modifier
 ) {
     val hc = HesabTheme.colors
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = hc.card),
-        border = BorderStroke(1.dp, hc.cardBorder),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (hc.isDark) 0.dp else 1.dp)
+    Surface(
+        modifier = modifier
+            .heightIn(min = 116.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = spec.onClick)
+            .testTag("home_tile_${spec.tile.name.lowercase()}"),
+        shape = RoundedCornerShape(18.dp),
+        color = hc.card,
+        border = BorderStroke(1.dp, spec.accentColor.copy(alpha = if (hc.isDark) 0.32f else 0.24f)),
+        shadowElevation = if (hc.isDark) 2.dp else 4.dp
     ) {
-        val str = LocalAppStrings.current
-        Column(modifier = Modifier.padding(14.dp)) {
-            val styledLabel = buildAnnotatedString {
-                val creditIdx = label.indexOf(str.statusCreditYours)
-                if (creditIdx >= 0) {
-                    append(label.substring(0, creditIdx))
-                    withStyle(SpanStyle(color = hc.green, fontWeight = FontWeight.SemiBold)) {
-                        append(str.statusCreditYours)
-                    }
-                    append(label.substring(creditIdx + str.statusCreditYours.length))
-                } else {
-                    append(label)
-                }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .shadow(
+                        elevation = 4.dp,
+                        shape = RoundedCornerShape(15.dp),
+                        ambientColor = spec.accentColor.copy(alpha = 0.45f),
+                        spotColor = spec.accentColor.copy(alpha = 0.45f)
+                    )
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                spec.accentColor.copy(alpha = if (hc.isDark) 0.30f else 0.20f),
+                                spec.accentColor.copy(alpha = if (hc.isDark) 0.12f else 0.08f)
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                RealisticTileIcon(tile = spec.tile, size = 34.dp)
             }
+
             Text(
-                text = styledLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = hc.textSecondary
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                text = spec.title,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = valueColor
+                color = hc.textPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                lineHeight = 15.sp,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Text(
+                text = spec.subtitleValue,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = spec.valueColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
+}
+
+private fun buildTileSpecs(
+    uiState: HesabUiState,
+    str: AppStrings,
+    netPersonal: Double,
+    pendingShoppingCount: Int,
+    onNavigateSection: (AppSection) -> Unit,
+    onOpenQuickEntry: (QuickEntryKind) -> Unit,
+    positiveColor: Color,
+    negativeColor: Color,
+    goldColor: Color,
+    neutralColor: Color
+): List<TileVisualSpec> {
+    val cur = uiState.settings.currency
+    return listOf(
+        TileVisualSpec(
+            tile = DashboardTile.NEW_PURCHASE,
+            group = HomeTileGroup.QUICK_ACTIONS,
+            title = str.tileNewPurchase,
+            subtitleValue = FormatUtils.money(uiState.allTimeTotalPurchases, cur),
+            accentColor = Color(0xFF6366F1),
+            valueColor = goldColor,
+            onClick = { onOpenQuickEntry(QuickEntryKind.PURCHASE) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.NEW_PAYMENT,
+            group = HomeTileGroup.QUICK_ACTIONS,
+            title = str.tileNewPayment,
+            subtitleValue = FormatUtils.money(uiState.totalPayments, cur),
+            accentColor = Color(0xFF10B981),
+            valueColor = positiveColor,
+            onClick = { onOpenQuickEntry(QuickEntryKind.PAYMENT) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.NEW_EXPENSE,
+            group = HomeTileGroup.QUICK_ACTIONS,
+            title = str.tileNewExpense,
+            subtitleValue = FormatUtils.money(uiState.totalExpenses, cur),
+            accentColor = Color(0xFFF43F5E),
+            valueColor = negativeColor,
+            onClick = { onOpenQuickEntry(QuickEntryKind.EXPENSE) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.NEW_DEBT,
+            group = HomeTileGroup.QUICK_ACTIONS,
+            title = str.tileNewDebt,
+            subtitleValue = FormatUtils.money(abs(netPersonal), cur),
+            accentColor = Color(0xFFA855F7),
+            valueColor = if (netPersonal >= 0) positiveColor else negativeColor,
+            onClick = { onOpenQuickEntry(QuickEntryKind.DEBT) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.SHOPS,
+            group = HomeTileGroup.SHOPS_LEDGERS,
+            title = str.tileShops,
+            subtitleValue = "${uiState.shops.size} · ${FormatUtils.money(abs(uiState.netDebt), cur)}",
+            accentColor = Color(0xFFF59E0B),
+            valueColor = if (uiState.netDebt > 0.009) negativeColor else positiveColor,
+            onClick = { onNavigateSection(AppSection.SHOPS) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.OPERATIONS,
+            group = HomeTileGroup.SHOPS_LEDGERS,
+            title = str.tileOperations,
+            subtitleValue = "${uiState.totalOperationsCount}",
+            accentColor = Color(0xFF0EA5E9),
+            valueColor = goldColor,
+            onClick = { onNavigateSection(AppSection.OPERATIONS) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.CREDIT_PURCHASES,
+            group = HomeTileGroup.SHOPS_LEDGERS,
+            title = str.tileCreditPurchases,
+            subtitleValue = FormatUtils.money(uiState.totalCreditPurchases, cur),
+            accentColor = Color(0xFFFB923C),
+            valueColor = negativeColor,
+            onClick = { onNavigateSection(AppSection.CREDIT_PURCHASES) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.PAYMENTS_LOG,
+            group = HomeTileGroup.SHOPS_LEDGERS,
+            title = str.tilePaymentsLog,
+            subtitleValue = FormatUtils.money(uiState.totalPayments, cur),
+            accentColor = Color(0xFF14B8A6),
+            valueColor = positiveColor,
+            onClick = { onNavigateSection(AppSection.PAYMENTS_LOG) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.EXPENSES_LOG,
+            group = HomeTileGroup.SHOPS_LEDGERS,
+            title = str.tileExpensesLog,
+            subtitleValue = FormatUtils.money(uiState.totalExpenses, cur),
+            accentColor = Color(0xFFEF4444),
+            valueColor = negativeColor,
+            onClick = { onNavigateSection(AppSection.EXPENSES_LOG) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.PERSONAL_DEBTS,
+            group = HomeTileGroup.PERSONAL_DEBTS,
+            title = str.tileDebts,
+            subtitleValue = FormatUtils.money(
+                abs(uiState.personalOwedToMeRemaining - uiState.personalOwedByMeRemaining),
+                cur
+            ),
+            accentColor = Color(0xFF8B5CF6),
+            valueColor = goldColor,
+            onClick = { onNavigateSection(AppSection.PERSONAL_DEBTS) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.DEBTS_OWED_TO_ME,
+            group = HomeTileGroup.PERSONAL_DEBTS,
+            title = str.tileDebtForYou,
+            subtitleValue = FormatUtils.money(uiState.personalOwedToMeRemaining, cur),
+            accentColor = Color(0xFF22C55E),
+            valueColor = positiveColor,
+            onClick = { onNavigateSection(AppSection.DEBTS_OWED_TO_ME) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.DEBTS_OWED_BY_ME,
+            group = HomeTileGroup.PERSONAL_DEBTS,
+            title = str.tileDebtOnYou,
+            subtitleValue = FormatUtils.money(uiState.personalOwedByMeRemaining, cur),
+            accentColor = Color(0xFFDC2626),
+            valueColor = negativeColor,
+            onClick = { onNavigateSection(AppSection.DEBTS_OWED_BY_ME) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.REPORTS,
+            group = HomeTileGroup.REPORTS_TOOLS,
+            title = str.tileReports,
+            subtitleValue = FormatUtils.money(abs(uiState.netDebt), cur),
+            accentColor = Color(0xFFEAB308),
+            valueColor = goldColor,
+            onClick = { onNavigateSection(AppSection.REPORTS) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.SHOPPING_LIST,
+            group = HomeTileGroup.REPORTS_TOOLS,
+            title = str.tileShopping,
+            subtitleValue = "$pendingShoppingCount",
+            accentColor = Color(0xFF38BDF8),
+            valueColor = goldColor,
+            onClick = { onNavigateSection(AppSection.SHOPPING_LIST) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.ANALYTICS,
+            group = HomeTileGroup.REPORTS_TOOLS,
+            title = str.tileAnalytics,
+            subtitleValue = FormatUtils.money(uiState.monthlySpend, cur),
+            accentColor = Color(0xFFEC4899),
+            valueColor = goldColor,
+            onClick = { onNavigateSection(AppSection.ANALYTICS) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.BACKUP,
+            group = HomeTileGroup.REPORTS_TOOLS,
+            title = str.tileBackup,
+            subtitleValue = "${uiState.backups.size}",
+            accentColor = Color(0xFF3B82F6),
+            valueColor = neutralColor,
+            onClick = { onNavigateSection(AppSection.BACKUP) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.SETTINGS,
+            group = HomeTileGroup.REPORTS_TOOLS,
+            title = str.tileSettings,
+            subtitleValue = cur,
+            accentColor = Color(0xFF64748B),
+            valueColor = neutralColor,
+            onClick = { onNavigateSection(AppSection.SETTINGS) }
+        ),
+        TileVisualSpec(
+            tile = DashboardTile.ABOUT,
+            group = HomeTileGroup.REPORTS_TOOLS,
+            title = str.tileAbout,
+            subtitleValue = "BM-SOFT®",
+            accentColor = Color(0xFF059669),
+            valueColor = positiveColor,
+            onClick = { onNavigateSection(AppSection.ABOUT) }
+        )
+    )
 }

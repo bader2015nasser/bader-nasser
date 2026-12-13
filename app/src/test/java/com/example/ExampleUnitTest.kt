@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.local.AppSettings
 import com.example.data.local.DebtDirection
+import com.example.data.local.ExpenseEntity
 import com.example.data.local.PaymentEntity
 import com.example.data.local.PersonalDebtEntity
 import com.example.data.local.PersonalDebtPaymentEntity
@@ -13,12 +14,19 @@ import com.example.data.util.ArabicStrings
 import com.example.data.util.BackupCrypto
 import com.example.data.util.BackupEngine
 import com.example.data.util.ContactPickerUtils
+import com.example.data.util.DateFilterPreset
+import com.example.data.util.DoubleEntryEngine
+import com.example.data.util.DriveBackupFile
 import com.example.data.util.EnglishStrings
 import com.example.data.util.FormatUtils
 import com.example.data.util.FrenchStrings
+import com.example.data.util.GoogleDriveBackupClient
+import com.example.data.util.LedgerAccount
 import com.example.data.util.SecurityUtils
 import com.example.data.util.StatementShareUtils
 import com.example.data.util.aboutContentFor
+import com.example.ui.theme.AppThemePalette
+import com.example.ui.theme.PdfColorTheme
 import com.example.worker.HesabReminderWorker
 import java.util.Calendar
 import com.example.ui.PersonalDebtSummary
@@ -822,5 +830,302 @@ class ExampleUnitTest {
         assertTrue("ANALYTICS" in sanitized)
         assertTrue("SETTINGS" in sanitized)
     }
-}
 
+    @Test
+    fun globalSearchLocalizationStringsAreCompleteAcrossLanguages() {
+        listOf(ArabicStrings, EnglishStrings, FrenchStrings).forEach { strings ->
+            assertTrue(strings.searchScreenHint.isNotBlank())
+            assertTrue(strings.noSearchResults.isNotBlank())
+            assertTrue(strings.edit.isNotBlank())
+        }
+        assertEquals("تعديل", ArabicStrings.edit)
+    }
+
+    @Test
+    fun googleDriveBackupPruningDefaultsAndLocalizationWork() {
+        val defaults = AppSettings()
+        assertFalse(defaults.googleDriveBackupEnabled)
+        assertTrue(defaults.googleDriveDeleteOldEnabled)
+        assertEquals("", defaults.googleDriveEmail)
+        assertEquals(
+            "231067972062-26okti5v0dsqtj6s12vdkt1co0mqmlk2.apps.googleusercontent.com",
+            GoogleDriveBackupClient.DRIVE_OAUTH_CLIENT_ID
+        )
+        assertEquals(
+            "https://www.googleapis.com/auth/drive.file",
+            GoogleDriveBackupClient.DRIVE_FILE_SCOPE
+        )
+
+        assertTrue(GoogleDriveBackupClient.isValidDriveId("1AbCdEfGhIjKlMnOpQrStUvWxYz_1234"))
+        assertFalse(GoogleDriveBackupClient.isValidDriveId("../evil"))
+        assertFalse(GoogleDriveBackupClient.isValidDriveId("short"))
+
+        val files = listOf(
+            DriveBackupFile("1KeepNewestFileId_001", "hesab-albayt-daily-2026-12-08_23-30.json", 4096L, "2026-12-08T23:30:00Z"),
+            DriveBackupFile("1OldBackupFileId_002", "hesab-albayt-daily-2026-12-07_23-30.json", 3900L, "2026-12-07T23:30:00Z"),
+            DriveBackupFile("1OldBackupFileId_003", "hesab-albayt-2026-12-06_18-00.enc.json", 3800L, "2026-12-06T18:00:00Z"),
+            DriveBackupFile("1NonJsonNotesId_004", "readme.txt", 120L, "2026-12-05T10:00:00Z")
+        )
+        val toDelete = GoogleDriveBackupClient.selectOldDriveBackupIdsToDelete(files, "1KeepNewestFileId_001")
+        assertEquals(listOf("1OldBackupFileId_002", "1OldBackupFileId_003"), toDelete)
+        assertTrue(GoogleDriveBackupClient.selectOldDriveBackupIdsToDelete(files, "../bad").isEmpty())
+
+        listOf(ArabicStrings, EnglishStrings, FrenchStrings).forEach { strings ->
+            assertTrue(strings.googleDriveTitle.isNotBlank())
+            assertTrue(strings.connectGoogleDriveBtn.isNotBlank())
+            assertTrue(strings.driveAutoDailyTitle.isNotBlank())
+            assertTrue(strings.driveDeleteOldTitle.isNotBlank())
+            assertTrue(strings.driveBackupNowBtn.isNotBlank())
+            assertTrue(strings.driveBackupsListTitle.isNotBlank())
+        }
+    }
+
+    @Test
+    fun doubleEntryEngineMaintainsStrictBalanceAcrossAllMovementTypes() {
+        val shops = listOf(
+            ShopEntity("s1", "سوبرماركت الخير", "بقالة", "", 500.0, "", "2026-12-01"),
+            ShopEntity("s2", "مخبز السلام", "مخبز", "", 0.0, "", "2026-12-01")
+        )
+        val cashPurchase = PurchaseEntity("p1", "s1", "2026-12-02", "شراء نقدي", 1000.0, 1000.0, null, "2026-12-02T10:00:00Z")
+        val creditPurchase = PurchaseEntity("p2", "s1", "2026-12-03", "شراء آجل", 2000.0, 400.0, null, "2026-12-03T10:00:00Z")
+        val overpaidPurchase = PurchaseEntity("p3", "s2", "2026-12-04", "دفعة زائدة", 500.0, 750.0, null, "2026-12-04T10:00:00Z")
+        val payment = PaymentEntity("pay1", "s1", "2026-12-05", 1200.0, "سداد جزء", null, "2026-12-05T10:00:00Z")
+        val expense = ExpenseEntity("exp1", "كهرباء", "2026-12-06", "فاتورة شهرية", 350.0, null, "2026-12-06T10:00:00Z")
+        val debtToMe = PersonalDebtEntity("d1", "أحمد", "", DebtDirection.OWED_TO_ME, "سلف", 900.0, "2026-12-07", "", "", null, "2026-12-07T10:00:00Z")
+        val debtByMe = PersonalDebtEntity("d2", "خالد", "", DebtDirection.OWED_BY_ME, "توريد", 600.0, "2026-12-07", "", "", null, "2026-12-07T11:00:00Z")
+        val debtSettles = listOf(
+            PersonalDebtPaymentEntity("dp1", "d1", 1000.0, "2026-12-08", "تحصيل مع فائض", null, "2026-12-08T10:00:00Z"),
+            PersonalDebtPaymentEntity("dp2", "d2", 600.0, "2026-12-08", "سداد كامل", null, "2026-12-08T11:00:00Z")
+        )
+
+        // Cash purchase affects Inventory Purchases Debit + Cash Box Credit only (no Supplier Payable)
+        val cashEntry = DoubleEntryEngine.entryForPurchase(cashPurchase, "سوبرماركت الخير")
+        assertTrue(cashEntry.isBalanced)
+        assertEquals(2, cashEntry.lines.size)
+        assertTrue(cashEntry.lines.none { it.account == LedgerAccount.SUPPLIERS_PAYABLE })
+
+        // Mixed credit purchase splits Cash Box Credit + Suppliers Payable Credit
+        val creditEntry = DoubleEntryEngine.entryForPurchase(creditPurchase, "سوبرماركت الخير")
+        assertTrue(creditEntry.isBalanced)
+        assertEquals(2000.0, creditEntry.totalDebit, 0.001)
+        assertEquals(2000.0, creditEntry.totalCredit, 0.001)
+        assertEquals(1600.0, creditEntry.lines.first { it.account == LedgerAccount.SUPPLIERS_PAYABLE }.safeCredit, 0.001)
+
+        // Overpaid purchase creates Supplier Debit surplus (رصيد لك) and stays balanced
+        val overpaidEntry = DoubleEntryEngine.entryForPurchase(overpaidPurchase, "مخبز السلام")
+        assertTrue(overpaidEntry.isBalanced)
+        assertEquals(750.0, overpaidEntry.totalDebit, 0.001)
+        assertEquals(750.0, overpaidEntry.totalCredit, 0.001)
+
+        val trial = DoubleEntryEngine.buildTrialBalance(
+            shops = shops,
+            purchases = listOf(cashPurchase, creditPurchase, overpaidPurchase),
+            payments = listOf(payment),
+            expenses = listOf(expense),
+            personalDebts = listOf(debtToMe, debtByMe),
+            personalDebtPayments = debtSettles
+        )
+        assertTrue(trial.isBalanced)
+        assertEquals(0, trial.invalidEntryCount)
+        assertEquals(trial.totalDebit, trial.totalCredit, 0.01)
+        assertEquals(10, trial.entryCount)
+    }
+
+    @Test
+    fun strictNumericValidationRejectsNegativesAndZeroWhereRequired() {
+        assertNull(FormatUtils.parseStrictNonNegativeNumber("-100"))
+        assertNull(FormatUtils.parseStrictNonNegativeNumber("−50"))
+        assertNull(FormatUtils.parseStrictNonNegativeNumber(""))
+        assertNull(FormatUtils.parseStrictNonNegativeNumber("abc"))
+        assertEquals(0.0, FormatUtils.parseStrictNonNegativeNumber("0")!!, 0.001)
+        assertEquals(250.5, FormatUtils.parseStrictNonNegativeNumber("٢٥٠٫٥")!!, 0.001)
+
+        assertNull(FormatUtils.parseStrictPositiveNumber("0"))
+        assertNull(FormatUtils.parseStrictPositiveNumber("-1"))
+        assertEquals(150.0, FormatUtils.parseStrictPositiveNumber("١٥٠")!!, 0.001)
+    }
+
+    @Test
+    fun expandedBottomNavCandidatesExcludeShopsAndAllowAllSectionToggles() {
+        val candidates = com.example.data.local.AppSettings.ALL_BOTTOM_NAV_CANDIDATES
+        assertFalse("SHOPS" in candidates)
+        assertTrue("CREDIT_PURCHASES" in candidates)
+        assertTrue("PAYMENTS_LOG" in candidates)
+        assertTrue("EXPENSES_LOG" in candidates)
+        assertTrue("DEBTS_OWED_TO_ME" in candidates)
+        assertTrue("DEBTS_OWED_BY_ME" in candidates)
+        assertEquals(
+            listOf("DASHBOARD", "TRANSACTIONS", "PERSONAL_DEBTS", "REPORTS"),
+            com.example.data.local.AppSettings.DEFAULT_BOTTOM_NAV_SECTIONS
+        )
+    }
+
+    @Test
+    fun customDateRangeEncodingDecodingAndMatchingWorks() {
+        // Reversed range should automatically swap to ascending chronological order
+        val encoded = FormatUtils.encodeDateRange("2026-12-10", "2026-12-01")
+        assertEquals("2026-12-01..2026-12-10", encoded)
+        assertEquals("2026-12-01" to "2026-12-10", FormatUtils.decodeDateRange(encoded))
+        assertEquals(
+            "2026-12-01" to "2026-12-10",
+            FormatUtils.resolveDateRange(DateFilterPreset.CUSTOM_RANGE, encoded, "2026-12-15")
+        )
+
+        // Matching inclusive bounds
+        assertTrue(FormatUtils.matchesDatePreset("2026-12-01", DateFilterPreset.CUSTOM_RANGE, encoded))
+        assertTrue(FormatUtils.matchesDatePreset("2026-12-05", DateFilterPreset.CUSTOM_RANGE, encoded))
+        assertTrue(FormatUtils.matchesDatePreset("2026-12-10", DateFilterPreset.CUSTOM_RANGE, encoded))
+        assertFalse(FormatUtils.matchesDatePreset("2026-11-30", DateFilterPreset.CUSTOM_RANGE, encoded))
+        assertFalse(FormatUtils.matchesDatePreset("2026-12-11", DateFilterPreset.CUSTOM_RANGE, encoded))
+
+        // Open-ended start or end range
+        val fromOnly = FormatUtils.encodeDateRange("2026-12-05", "")
+        assertEquals("2026-12-05..", fromOnly)
+        assertEquals("2026-12-05" to "", FormatUtils.decodeDateRange(fromOnly))
+        assertTrue(FormatUtils.matchesDatePreset("2026-12-20", DateFilterPreset.CUSTOM_RANGE, fromOnly))
+        assertFalse(FormatUtils.matchesDatePreset("2026-12-04", DateFilterPreset.CUSTOM_RANGE, fromOnly))
+
+        val toOnly = FormatUtils.encodeDateRange("", "2026-12-05")
+        assertEquals("..2026-12-05", toOnly)
+        assertEquals("" to "2026-12-05", FormatUtils.decodeDateRange(toOnly))
+        assertTrue(FormatUtils.matchesDatePreset("2026-12-01", DateFilterPreset.CUSTOM_RANGE, toOnly))
+        assertFalse(FormatUtils.matchesDatePreset("2026-12-06", DateFilterPreset.CUSTOM_RANGE, toOnly))
+    }
+
+    @Test
+    fun appThemesPdfColorPalettesAndTrialBalanceDefaultsWork() {
+        val defaults = AppSettings()
+        assertEquals("ROYAL_NAVY", defaults.colorTheme)
+        assertEquals("MATCH_APP", defaults.pdfColorTheme)
+        assertTrue(defaults.showDoubleEntryBalance)
+
+        // Palette enum resolution & distinctness
+        assertEquals(6, AppThemePalette.entries.size)
+        assertEquals(7, PdfColorTheme.entries.size)
+        assertEquals(AppThemePalette.EMERALD_LUXE, AppThemePalette.fromKey("emerald_luxe"))
+        assertEquals(AppThemePalette.ROYAL_NAVY, AppThemePalette.fromKey("UNKNOWN"))
+        assertEquals(PdfColorTheme.PURPLE_LUXURY, PdfColorTheme.fromKey("purple_luxury"))
+        assertEquals(PdfColorTheme.MATCH_APP, PdfColorTheme.fromKey("UNKNOWN"))
+
+        // MATCH_APP inherits app color palette
+        assertEquals("CLASSIC_NAVY", StatementShareUtils.resolvePdfPalette("MATCH_APP", "ROYAL_NAVY").key)
+        assertEquals("EMERALD_FINANCE", StatementShareUtils.resolvePdfPalette("MATCH_APP", "EMERALD_LUXE").key)
+        assertEquals("ROYAL_SAPPHIRE", StatementShareUtils.resolvePdfPalette("MATCH_APP", "SAPPHIRE_TECH").key)
+        assertEquals("PURPLE_LUXURY", StatementShareUtils.resolvePdfPalette("MATCH_APP", "INDIGO_AMETHYST").key)
+        assertEquals("WARM_BURGUNDY", StatementShareUtils.resolvePdfPalette("MATCH_APP", "COPPER_BRONZE").key)
+        assertEquals("MODERN_SLATE", StatementShareUtils.resolvePdfPalette("MATCH_APP", "SLATE_TEAL").key)
+
+        // Explicit PDF theme overrides app theme
+        val purplePalette = StatementShareUtils.resolvePdfPalette("PURPLE_LUXURY", "EMERALD_LUXE")
+        assertEquals("PURPLE_LUXURY", purplePalette.key)
+        assertEquals("#5B21B6", purplePalette.primaryHex)
+
+        // All 4 HTML builders embed selected PDF palette hex colors
+        val reportHtml = StatementShareUtils.buildPrintableReportHtml(
+            rep = ReportCalculation(
+                reportType = ReportType.ALL,
+                from = "2026-12-01",
+                to = "2026-12-10",
+                totalPurchases = 500.0,
+                totalPayments = 200.0,
+                totalExpenses = 100.0,
+                netDebtChange = 300.0,
+                rows = emptyList(),
+                expenseBreakdown = emptyList(),
+                statement = null
+            ),
+            cur = "ر.ي",
+            strings = ArabicStrings,
+            pdfTheme = purplePalette
+        )
+        assertTrue(reportHtml.contains("#5B21B6"))
+
+        val voucherHtml = StatementShareUtils.buildDebtVoucherHtml(
+            payload = StatementShareUtils.DebtVoucherPayload(
+                voucherNo = "V-101",
+                kind = StatementShareUtils.DebtVoucherKind.RECEIPT,
+                direction = DebtDirection.OWED_TO_ME,
+                personName = "أحمد",
+                phone = "770000000",
+                category = "عام",
+                voucherDate = "2026-12-08",
+                voucherAmount = 250.0,
+                originalDebtAmount = 500.0,
+                totalSettledBeforeOrWithVoucher = 250.0,
+                remainingBalance = 250.0,
+                note = "دفعة",
+                hasAttachedDocument = false
+            ),
+            currency = "ر.ي",
+            strings = ArabicStrings,
+            pdfTheme = purplePalette
+        )
+        assertTrue(voucherHtml.contains(purplePalette.primaryDarkHex))
+        assertTrue(voucherHtml.contains(purplePalette.accentHex))
+
+        val personHtml = StatementShareUtils.buildPersonDebtStatementHtml(
+            payload = StatementShareUtils.PersonDebtStatementPayload(
+                personName = "أحمد",
+                phone = "770000000",
+                totalOwedByMeRemaining = 0.0,
+                totalOwedToMeRemaining = 250.0,
+                totalOriginalAmount = 500.0,
+                totalSettledAmount = 250.0,
+                netBalanceSigned = 250.0,
+                rows = emptyList()
+            ),
+            currency = "ر.ي",
+            strings = ArabicStrings,
+            pdfTheme = purplePalette
+        )
+        assertTrue(personHtml.contains("#5B21B6"))
+
+        val sectionHtml = StatementShareUtils.buildSectionExportHtml(
+            payload = StatementShareUtils.SectionTableExportPayload(
+                slug = "operations",
+                title = "سجل العمليات",
+                subtitle = "2026-12",
+                columns = listOf("التاريخ", "البيان", "الحركة"),
+                rows = listOf(listOf("2026-12-08", "شراء", "500")),
+                summaryPairs = listOf("الإجمالي" to "500 ر.ي"),
+                footerLabel = "الصافي",
+                footerValue = "500 ر.ي"
+            ),
+            strings = ArabicStrings,
+            pdfTheme = purplePalette
+        )
+        assertTrue(sectionHtml.contains("#5B21B6"))
+    }
+
+    @Test
+    fun newFeatureLocalizationStringsAreNonBlankAcrossAllLanguages() {
+        listOf(ArabicStrings, EnglishStrings, FrenchStrings).forEach { strings ->
+            assertTrue(strings.filterDateRange.isNotBlank())
+            assertTrue(strings.selectDateRangeTitle.isNotBlank())
+            assertTrue(strings.rangeFromLabel.isNotBlank())
+            assertTrue(strings.rangeToLabel.isNotBlank())
+            assertTrue(strings.clearRangeBtn.isNotBlank())
+            assertTrue(strings.colorThemeTitle.isNotBlank())
+            assertTrue(strings.colorThemeDesc.isNotBlank())
+            assertTrue(strings.themePaletteRoyalNavy.isNotBlank())
+            assertTrue(strings.themePaletteEmerald.isNotBlank())
+            assertTrue(strings.themePaletteSapphire.isNotBlank())
+            assertTrue(strings.themePaletteAmethyst.isNotBlank())
+            assertTrue(strings.themePaletteCopper.isNotBlank())
+            assertTrue(strings.themePaletteTeal.isNotBlank())
+            assertTrue(strings.pdfColorThemeTitle.isNotBlank())
+            assertTrue(strings.pdfColorThemeDesc.isNotBlank())
+            assertTrue(strings.pdfThemeMatchApp.isNotBlank())
+            assertTrue(strings.pdfThemeClassicNavy.isNotBlank())
+            assertTrue(strings.pdfThemeEmerald.isNotBlank())
+            assertTrue(strings.pdfThemeSapphire.isNotBlank())
+            assertTrue(strings.pdfThemePurple.isNotBlank())
+            assertTrue(strings.pdfThemeCopper.isNotBlank())
+            assertTrue(strings.pdfThemeCharcoal.isNotBlank())
+            assertTrue(strings.showDoubleEntryTitle.isNotBlank())
+            assertTrue(strings.showDoubleEntryDesc.isNotBlank())
+            assertTrue(strings.hideTrialBalanceBtn.isNotBlank())
+            assertTrue(strings.showTrialBalanceBtn.isNotBlank())
+        }
+    }
+}
